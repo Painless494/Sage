@@ -18,7 +18,13 @@ const backupCommand = require('./commands/backupCommand');
 const sourcesCommand = require('./commands/sourcesCommand');
 const pnwCommand = require('./commands/pnwCommand');
 const helpCommand = require('./commands/helpCommand');
+const languageCommand = require('./commands/languageCommand');
+const translateCommand = require('./commands/translateCommand');
+const translateMessageCommand = require('./commands/translateMessageCommand');
+const translationSettingsCommand = require('./commands/translationSettingsCommand');
+const botCapabilities = require('./engine/botCapabilities');
 const { paginateLines } = require('./help/textPaginator');
+const { registerCommands } = require('./registerCommands');
 
 const client = new Client({
   intents: [
@@ -31,13 +37,32 @@ const client = new Client({
 });
 
 client.commands = new Collection();
-for (const cmd of [aiCommand, knowledgeCommand, faqCommand, reviewCommand, profileCommand, backupCommand, sourcesCommand, pnwCommand, helpCommand]) {
+for (const cmd of [
+  aiCommand, knowledgeCommand, faqCommand, reviewCommand, profileCommand, backupCommand, sourcesCommand, pnwCommand, helpCommand,
+  languageCommand, translateCommand, translateMessageCommand, translationSettingsCommand
+]) {
   client.commands.set(cmd.data.name, cmd);
 }
+// Lets UNAI explain its own member-facing commands in any language.
+botCapabilities.setCommands(client.commands);
 
-client.once(Events.ClientReady, c => {
+client.once(Events.ClientReady, async c => {
   console.log(`[UNAI] Logged in as ${c.user.tag}`);
   console.log(`[UNAI] Serving ${c.guilds.cache.size} guild(s).`);
+
+  // Auto-register slash/context commands so `npm run deploy-commands` is no
+  // longer needed. Skipped when nothing changed; a failure never stops the bot.
+  // Set AUTO_REGISTER_COMMANDS=false to opt out.
+  if (process.env.AUTO_REGISTER_COMMANDS !== 'false') {
+    try {
+      const r = await registerCommands([...client.commands.values()]);
+      console.log(r.registered
+        ? `[UNAI] Registered ${r.count} commands (${r.scope}).`
+        : `[UNAI] Commands already up to date (${r.count}, ${r.scope}).`);
+    } catch (err) {
+      console.error('[UNAI] Command registration failed (bot continues with previously registered commands):', err.message);
+    }
+  }
 
   // Periodic knowledge source sync (Section 39 - Automatic Knowledge
   // Updates). Runs once shortly after startup, then on a fixed interval.
@@ -76,7 +101,17 @@ if (autoSyncEnabled) {
 });
 
 client.on(Events.InteractionCreate, async interaction => {
-  if (!interaction.isChatInputCommand()) return;
+  // Language pickers (/language, /translate) suggest languages as you type.
+  if (interaction.isAutocomplete()) {
+    const cmd = client.commands.get(interaction.commandName);
+    if (cmd?.autocomplete) {
+      await cmd.autocomplete(interaction).catch(err => console.error(`[UNAI] Autocomplete error in /${interaction.commandName}:`, err.message));
+    }
+    return;
+  }
+
+  // Slash commands, plus the "Translate Message" entry in the message Apps menu.
+  if (!interaction.isChatInputCommand() && !interaction.isMessageContextMenuCommand()) return;
   const command = client.commands.get(interaction.commandName);
   if (!command) return;
 

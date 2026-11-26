@@ -19,7 +19,7 @@ async function chat(messages, opts = {}) {
 
   const res = await client.messages.create({
     model: MODEL,
-    max_tokens: 1024,
+    max_tokens: opts.maxTokens || 1024,
     system,
     messages: rest.map(m => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content }))
   });

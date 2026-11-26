@@ -5,11 +5,11 @@
 // ============================================================
 const db = require('../config/db');
 
-function logInteraction({ userId, channelId, message, response, confidence, documentsUsed, escalated, responseTimeMs, topic }) {
+function logInteraction({ userId, channelId, message, response, confidence, documentsUsed, escalated, responseTimeMs, topic, language }) {
   const result = db.prepare(`
-    INSERT INTO logs (user_id, channel_id, message, response, confidence, documents_used, escalated, response_time_ms, topic)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(userId, channelId, message, response, confidence, JSON.stringify(documentsUsed || []), escalated ? 1 : 0, responseTimeMs, topic || null);
+    INSERT INTO logs (user_id, channel_id, message, response, confidence, documents_used, escalated, response_time_ms, topic, language)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(userId, channelId, message, response, confidence, JSON.stringify(documentsUsed || []), escalated ? 1 : 0, responseTimeMs, topic || null, language || null);
   return result.lastInsertRowid;
 }
 
@@ -38,6 +38,11 @@ function analytics() {
     GROUP BY topic ORDER BY c DESC LIMIT 5
   `).all();
 
+  const topLanguages = db.prepare(`
+    SELECT language, COUNT(*) as c FROM logs WHERE language IS NOT NULL AND language != ''
+    GROUP BY language ORDER BY c DESC LIMIT 5
+  `).all();
+
   // documents_used is stored as a JSON array per row; tally frequency in JS
   // since SQLite has no native JSON-array-explode in older builds.
   const docCounts = {};
@@ -59,6 +64,7 @@ function analytics() {
     avgConfidence: avgConfidence ? Math.round(avgConfidence) : null,
     avgResponseTimeMs: avgResponseTime ? Math.round(avgResponseTime) : null,
     topTopics,
+    topLanguages,
     topDocuments
   };
 }

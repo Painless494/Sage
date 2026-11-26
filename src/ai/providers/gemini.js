@@ -94,6 +94,7 @@ async function chat(messages, opts = {}) {
   const config = {};
   if (systemMsg) config.systemInstruction = systemMsg.content;
   if (opts.json) config.responseMimeType = 'application/json';
+  if (opts.maxTokens) config.maxOutputTokens = opts.maxTokens;
 
   let response;
   try {

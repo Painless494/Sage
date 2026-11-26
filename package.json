@@ -5,9 +5,11 @@
   "main": "src/index.js",
   "type": "commonjs",
   "scripts": {
+    "prestart": "node scripts/ensure-deps.js",
     "start": "node src/index.js",
     "deploy-commands": "node src/deploy-commands.js",
-    "list-gemini-models": "node src/list-gemini-models.js"
+    "list-gemini-models": "node src/list-gemini-models.js",
+    "test": "node test/multilingual.test.js"
   },
   "dependencies": {
     "@google/genai": "^2.13.0",

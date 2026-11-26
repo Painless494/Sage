@@ -225,6 +225,9 @@ async function execute(interaction) {
       if (stats.topTopics.length) {
         lines.push(`**Most common topics:** ${stats.topTopics.map(t => `${t.topic} (${t.c})`).join(', ')}`);
       }
+      if (stats.topLanguages.length) {
+        lines.push(`**Answer languages:** ${stats.topLanguages.map(l => `${l.language} (${l.c})`).join(', ')}`);
+      }
       if (stats.topDocuments.length) {
         lines.push(`**Most referenced documents:** ${stats.topDocuments.map(d => `${d.title} (${d.count})`).join(', ')}`);
       }

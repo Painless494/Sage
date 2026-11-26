@@ -165,6 +165,28 @@ CREATE TABLE IF NOT EXISTS nation_links (
   linked_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Per-member language preferences. Deliberately minimal: a Discord ID and two
+-- language codes. response_language NULL = auto-detect; translation_language
+-- NULL = fall back to the member's Discord app language, then English.
+CREATE TABLE IF NOT EXISTS member_language_prefs (
+  discord_id TEXT PRIMARY KEY,
+  response_language TEXT,
+  translation_language TEXT,
+  updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Cache of UNAI's own fixed interface strings translated per language.
+-- Contains only static UNAI text, never member content. Safe to wipe at any
+-- time; it regenerates on demand.
+CREATE TABLE IF NOT EXISTS ui_translations (
+  lang TEXT NOT NULL,
+  key TEXT NOT NULL,
+  source_hash TEXT NOT NULL,
+  text TEXT NOT NULL,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (lang, key)
+);
+
 CREATE TABLE IF NOT EXISTS sheet_data (
   document_id INTEGER PRIMARY KEY,
   data TEXT NOT NULL, -- JSON: [{name, headers: [...], rows: [[...], ...]}, ...] — one entry per tab
@@ -186,6 +208,9 @@ function addColumnIfMissing(table, columnDef) {
   }
 }
 addColumnIfMissing('logs', 'topic TEXT');
+addColumnIfMissing('logs', 'language TEXT');
+addColumnIfMissing('faq', 'updated_at TEXT');
+addColumnIfMissing('faq', 'edited_by TEXT');
 // 1 = Doctrine/Constitution/official policy & resolutions (highest authority)
 // 2 = Internal guides and handbooks
 // 3 = Official Politics & War documentation

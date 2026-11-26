@@ -22,7 +22,16 @@ const DEFAULTS = {
   escalation_channel_id: '',
   google_doc_sync_interval_minutes: '60',
   process_document_images: 'true',
-  active_conversation_minutes: '7'
+  active_conversation_minutes: '7',
+
+  // --- Multilingual support & translation ---
+  multilingual_enabled: 'true',            // master switch for answering in members' languages
+  translation_enabled: 'true',             // master switch for Translate Message and /translate
+  translation_provider: 'default',         // default (= ai_provider) | gemini | openai | anthropic
+  translation_max_chars: '4000',           // longest text translated in one request
+  translation_user_hourly_limit: '20',     // per member, rolling hour
+  translation_global_daily_limit: '500',   // whole server, per UTC day
+  translation_in_blocked_channels: 'false' // allow translating messages from UNAI-blocked channels
 };
 
 const getStmt = db.prepare('SELECT value FROM config WHERE key = ?');

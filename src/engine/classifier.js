@@ -42,6 +42,8 @@ async function classify(messageText, contextText = '') {
 Decide if the message is genuinely asking for information or help (not just containing a "?"), and if so, whether it falls under one of these approved topics: ${topics}. General Politics & War game mechanics, strategy discussion, calculations (infrastructure costs, revenue, loans, warchest planning), comparisons, and teaching newer players all count as on-topic under "politics_and_war" — they don't need to match a specific document to be on-topic.
 Ignore small talk, greetings, jokes, off-topic chat, real-world politics, and anything unrelated to the alliance or the game Politics & War.
 
+Messages may be written in ANY language. Judge them by meaning, exactly as you would an English message — the language is never a reason to call something off-topic or not a question. If the message is NOT in English, also fill search_query_en with a short, faithful English rewrite of what is being asked (resolving pronouns from context); this is used to search English documentation. If the message is already English, use null.
+
 If recent conversation context is provided (including UNAI's own prior replies), use it to resolve pronouns and follow-ups — e.g. "what are HIS responsibilities?" after a question about a specific minister means "his" = that minister; "why was IT increased?" after a tax-rate question means "it" = the tax rate. Rewrite the effective question in your reasoning if needed, but classify based on what's actually being asked once resolved.
 
 Classify question_type as one of:
@@ -55,7 +57,7 @@ If live data is needed, extract the exact nation or alliance name/leader name me
 ${structuredSourceBlock}
 
 Respond ONLY with JSON in this exact shape:
-{"is_question": boolean, "on_topic": boolean, "topic": string, "question_type": "alliance_specific"|"general_knowledge"|"mixed", "live_data": {"needed": boolean, "type": "nation"|"alliance"|"top_alliances"|null, "entity_name": string|null}, "structured_source": string|null, "structured_operation": {"needed": boolean, "type": "sort"|"top_n"|"bottom_n"|"count"|"filter"|"average"|"sum"|null, "column": string|null, "direction": "asc"|"desc"|null, "limit": number|null, "filter_column": string|null, "filter_operator": ">"|"<"|">="|"<="|"=="|"contains"|null, "filter_value": string|null}, "reasoning": string}`;
+{"is_question": boolean, "on_topic": boolean, "topic": string, "question_type": "alliance_specific"|"general_knowledge"|"mixed", "live_data": {"needed": boolean, "type": "nation"|"alliance"|"top_alliances"|null, "entity_name": string|null}, "structured_source": string|null, "structured_operation": {"needed": boolean, "type": "sort"|"top_n"|"bottom_n"|"count"|"filter"|"average"|"sum"|null, "column": string|null, "direction": "asc"|"desc"|null, "limit": number|null, "filter_column": string|null, "filter_operator": ">"|"<"|">="|"<="|"=="|"contains"|null, "filter_value": string|null}, "search_query_en": string|null, "reasoning": string}`;
 
   const messages = [
     { role: 'system', content: system },

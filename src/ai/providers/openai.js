@@ -15,6 +15,7 @@ async function chat(messages, opts = {}) {
     model: CHAT_MODEL,
     messages,
     temperature: 0.3,
+    ...(opts.maxTokens ? { max_tokens: opts.maxTokens } : {}),
     response_format: opts.json ? { type: 'json_object' } : undefined
   });
 

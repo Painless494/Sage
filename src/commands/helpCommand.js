@@ -16,6 +16,7 @@ const {
 const { paginateLines } = require('../help/textPaginator');
 
 const category = 'General';
+const memberFacing = true;
 
 const data = new SlashCommandBuilder()
   .setName('help')
@@ -26,6 +27,7 @@ const data = new SlashCommandBuilder()
 // nothing needs to be edited here for new commands to show up correctly.
 const CATEGORY_ORDER = [
   'General',
+  'Language & Translation',
   'Configuration & Administration',
   'Knowledge Base',
   'Knowledge Sources',
@@ -46,7 +48,12 @@ function formatOptionSignature(opt) {
 }
 
 /** Turns one command's SlashCommandBuilder JSON into one-or-more display lines. */
-function formatCommandLines(json) {
+function formatCommandLines(json, cmd) {
+  // Message/user context-menu commands (right-click / long-press → Apps) have no
+  // description or options of their own, so they get their own line format.
+  if (json.type === 2 || json.type === 3) {
+    return [`**Apps → ${json.name}** — ${cmd?.helpDescription || 'available from the Apps menu'}`];
+  }
   const top = json.options || [];
   const hasSubcommands = top.some(o => o.type === SUBCOMMAND || o.type === SUBCOMMAND_GROUP);
 
@@ -85,7 +92,7 @@ function buildLines(commandCollection) {
   for (const cat of orderedCategories) {
     lines.push(`__**${cat}**__`);
     const cmds = byCategory.get(cat).sort((a, b) => a.data.name.localeCompare(b.data.name));
-    for (const cmd of cmds) lines.push(...formatCommandLines(cmd.data.toJSON()));
+    for (const cmd of cmds) lines.push(...formatCommandLines(cmd.data.toJSON(), cmd));
     lines.push('');
   }
   return lines;
@@ -135,4 +142,4 @@ async function execute(interaction) {
   });
 }
 
-module.exports = { data, execute, category };
+module.exports = { data, execute, category, memberFacing };

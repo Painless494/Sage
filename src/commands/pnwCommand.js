@@ -13,6 +13,7 @@ const liveDataFetcher = require('../integrations/liveDataFetcher');
 const nationLink = require('../verification/nationLink');
 
 const category = 'Live Politics & War Data';
+const memberFacing = true;
 
 const data = new SlashCommandBuilder()
   .setName('pnw')
@@ -166,4 +167,4 @@ async function execute(interaction) {
   }
 }
 
-module.exports = { data, execute, category };
+module.exports = { data, execute, category, memberFacing };

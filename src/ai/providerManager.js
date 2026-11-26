@@ -12,13 +12,28 @@ const gemini = require('./providers/gemini');
 
 const PROVIDERS = { openai, anthropic, gemini };
 
-function currentProvider() {
-  const name = configManager.get('ai_provider') || 'gemini';
+function currentProvider(override) {
+  // `override` lets one feature (e.g. translation) use a different provider
+  // than the rest of the bot without touching the global /ai provider setting.
+  const name = (override && override !== 'default' && PROVIDERS[override]) ? override : (configManager.get('ai_provider') || 'gemini');
   return PROVIDERS[name] || gemini;
 }
 
+const KEY_ENV = { gemini: 'GEMINI_API_KEY', openai: 'OPENAI_API_KEY', anthropic: 'ANTHROPIC_API_KEY' };
+
+/** True if the API key for this provider is present in the environment. */
+function isProviderConfigured(name) {
+  return !!process.env[KEY_ENV[name]];
+}
+
+/**
+ * @param {Array<{role:string, content:string}>} messages
+ * @param {{json?: boolean, purpose?: string, maxTokens?: number, provider?: string}} opts
+ *   maxTokens raises the output cap for long replies (translations, non-Latin
+ *   scripts); provider overrides the active provider for this one call.
+ */
 async function chat(messages, opts = {}) {
-  const provider = currentProvider();
+  const provider = currentProvider(opts.provider);
   try {
     return await provider.chat(messages, opts);
   } catch (err) {
@@ -84,6 +99,7 @@ async function describeImage(base64Data, mimeType, prompt) {
 
 module.exports = {
   chat, embed, embedBatch, describeImage,
-  currentProviderName: () => currentProvider().name,
+  currentProviderName: (override) => currentProvider(override).name,
+  isProviderConfigured,
   PROVIDERS: Object.keys(PROVIDERS)
 };

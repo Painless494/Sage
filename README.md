@@ -177,11 +177,25 @@ Your bot is now running 24/7. Railway restarts it automatically if it crashes (`
 | `/pnw verify link-for user:@X nation_id:Y` | Admin: link on someone's behalf |
 | `/pnw verify whois` / `unlink` / `list` | Look up, remove, or list Discord↔nation links |
 | `/pnw cache clear` / `status` | Manage the live-data cache |
-| `/faq add/list/delete` | Manage quick FAQ answers |
+| `/faq add` / `list` / `view id:X` | Add entries; browse all (paginated); read one in full |
+| `/faq edit id:X` | Edit an entry. Give any of `question` `answer` `category` `keywords` `priority`, or give none to open a form pre-filled with the current text |
+| `/faq delete ids:3, 5, 8` | Delete one or many entries (commas; ranges like `10-14` work). More than one asks for confirmation first |
+| `/faq clear` | Wipe the entire FAQ (confirmation button; numbering restarts at 1) |
+| `/language language:German applies_to:both\|responses\|translations` | Members: choose the language UNAI answers in and/or translates into (`Auto-detect` matches what you write) |
+| Apps → **Translate Message** | Long-press / right-click any message: private translation, only you see it |
+| `/translate text` / `/translate message link:...` | Private translation of typed text or a message link |
+| `/translation-settings view` / `reset` | See or delete your language settings |
+| `/translation-settings admin status/toggle/responses/limits/provider/blocked-channels` | Server-wide controls and cost limits |
 | `/profile save/load/list/delete` | Save/apply named configuration snapshots (e.g. `war-mode`, `peace-mode`) |
 | `/backup export` / `/backup import` | Download or restore a full backup (config, channels, topics, permissions, FAQ, documents) |
 | `/review recent` / `/review inspect` / `/review rate` | Review past AI responses, in summary or full detail |
 | `/review security` | View logged prompt-injection attempts, denied permissions, and spam patterns |
+
+### Multilingual support & translation
+
+UNAI answers members in their own language and offers private, on-demand message translation. Full architecture, provider assessment, cost estimates and limitations: [`docs/MULTILINGUAL.md`](docs/MULTILINGUAL.md).
+
+After updating, just run `npm start`: it installs any changed dependencies (`prestart` → `scripts/ensure-deps.js`) and the bot registers its own commands on startup (skipped when unchanged; set `AUTO_REGISTER_COMMANDS=false` to opt out). On Railway the build already runs `npm install` on every deploy. `npm run deploy-commands` still works as a manual force. No new Discord permissions or intents are needed. `npm test` runs the automated checks.
 
 ### How `/help` stays safe as the bot grows
 

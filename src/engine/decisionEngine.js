@@ -20,6 +20,40 @@ const security = require('../security/securityMonitor');
 const greetingDetector = require('./greetingDetector');
 const activeConversation = require('./activeConversation');
 const questionSplitter = require('./questionSplitter');
+const languages = require('../i18n/languages');
+const languagePrefs = require('../i18n/languagePrefs');
+const i18n = require('../i18n/i18n');
+
+/**
+ * Multilingual context for one member. When multilingual_enabled is off this
+ * is always inert ({enabled:false}) and every code path below behaves exactly
+ * as it did before the feature existed.
+ *   fixed - the language the member explicitly chose for UNAI's answers, or
+ *           null for auto-detect (the answer model then matches their language).
+ */
+function languageContextFor(userId) {
+  if (!configManager.getBool('multilingual_enabled')) return { enabled: false, fixed: null };
+  return { enabled: true, fixed: languagePrefs.get(userId).response };
+}
+
+/**
+ * Cheap guess at whether the classifier must run so it can supply an English
+ * search rewrite: the member chose a non-English language, or the text has
+ * non-ASCII letters. (Plain-ASCII non-English text still gets answered in the
+ * right language either way; this only affects keyword FAQ matching.)
+ */
+function mayNeedEnglishRewrite(text, lang) {
+  if (!lang.enabled) return false;
+  if (lang.fixed && lang.fixed !== 'en') return true;
+  return /[^\u0000-\u007F]/.test(text.replace(/<[^>]+>/g, ''));
+}
+
+/** Language code to localize UNAI's fixed wording in: the member's choice, else what the answer was written in. */
+function wrapperLanguage(lang, answerLanguageName) {
+  if (!lang.enabled) return 'en';
+  if (lang.fixed) return lang.fixed;
+  return languages.resolve(answerLanguageName)?.code || 'en';
+}
 
 // Short-lived per-channel memory (Section 20). Expires after 10 minutes.
 // Includes UNAI's own replies, not just human messages — this is what
@@ -53,12 +87,18 @@ function getContextText(channelId) {
  *   shows a brief "couldn't answer this one" line instead, since silently
  *   dropping one item from a numbered batch would be confusing.
  */
-function formatAnswerResult(classification, result, threshold) {
+async function formatAnswerResult(classification, result, threshold, lang = { enabled: false, fixed: null }) {
   const questionType = classification.question_type || 'alliance_specific';
 
   if (!result.should_respond || !result.answer) {
-    return { rendered: false, text: null, escalate: false };
+    return { rendered: false, text: null, escalate: false, language: null };
   }
+
+  // Localize UNAI's fixed wording (deferral notices, source label, disclaimer)
+  // into the language the answer itself is written in. No-op for English.
+  const wLang = wrapperLanguage(lang, result.response_language);
+  await i18n.ensure(wLang);
+  const say = (key, vars) => i18n.t(key, wLang, vars);
 
   if (result.confidence < threshold) {
     // Below threshold: defer rather than guess (Section 17). What "defer"
@@ -67,23 +107,27 @@ function formatAnswerResult(classification, result, threshold) {
     // being unsure about game trivia, which pinging government won't fix.
     const isGeneralKnowledge = questionType === 'general_knowledge';
     const text = isGeneralKnowledge
-      ? `I'm not fully confident about this one (${result.confidence}%) — worth double-checking against the P&W wiki or another player rather than taking my word for it.`
-      : `I'm not confident enough in an answer to this (${result.confidence}%, below the ${threshold}% threshold). A government member should weigh in — I've flagged this for them.`;
-    return { rendered: true, text, escalate: !isGeneralKnowledge };
+      ? say('ai.deferral_general', { confidence: result.confidence })
+      : say('ai.deferral_alliance', { confidence: result.confidence, threshold });
+    return { rendered: true, text, escalate: !isGeneralKnowledge, language: wLang };
   }
 
   const citationsMode = configManager.get('citations_mode');
   let text = result.answer;
   if (citationsMode === 'always' && result.sources?.length) {
-    text += `\n\n*Source: ${result.sources.join('; ')}*`;
+    text += `\n\n*${say('ai.source_label')}: ${result.sources.join('; ')}*`;
   }
   // Only nudge toward a government member for alliance-specific/mixed
   // answers below full confidence — for a pure general-knowledge or math
   // answer, "a government member can clarify" doesn't mean anything.
   if (result.confidence < 95 && questionType !== 'general_knowledge') {
-    text += `\n\n*(A government member can clarify further if needed.)*`;
+    text += `\n\n*${say('ai.gov_clarify')}*`;
   }
-  return { rendered: true, text, escalate: !!result.should_escalate };
+  return { rendered: true, text, escalate: !!result.should_escalate, language: wLang };
+}
+
+function answerOptions(lang) {
+  return { multilingual: lang.enabled, responseLanguage: lang.fixed };
 }
 
 /**
@@ -93,28 +137,29 @@ function formatAnswerResult(classification, result, threshold) {
  * as a normal single question) so /review and /ai analytics see them the
  * same way as any other answered question.
  */
-async function processMultipleQuestions(message, questions, level, contextText) {
+async function processMultipleQuestions(message, questions, level, contextText, lang) {
   const threshold = configManager.getNumber('confidence_threshold');
   const parts = [];
   let anyEscalate = false;
 
   for (const q of questions) {
     const startTime = Date.now();
-    let classification = null, result = null, text;
+    let classification = null, result = null, text, answerLanguage = null;
 
     try {
       classification = await classifier.classify(q, contextText);
       if (!classification.is_question) {
-        text = "This doesn't look like something I can help with.";
+        text = await i18n.tr('ai.multi_not_question', lang.fixed);
       } else {
-        result = await answerEngine.answer(q, level, contextText, classification);
-        const formatted = formatAnswerResult(classification, result, threshold);
-        text = formatted.rendered ? formatted.text : "I don't have enough grounded information to answer this one confidently.";
+        result = await answerEngine.answer(q, level, contextText, classification, answerOptions(lang));
+        const formatted = await formatAnswerResult(classification, result, threshold, lang);
+        answerLanguage = formatted.language;
+        text = formatted.rendered ? formatted.text : await i18n.tr('ai.multi_no_answer', wrapperLanguage(lang, result.response_language));
         if (formatted.escalate) anyEscalate = true;
       }
     } catch (err) {
       console.error('[UNAI] Error answering a sub-question:', err.message);
-      text = `Ran into an error answering this one: ${err.message}`;
+      text = await i18n.tr('ai.multi_error', lang.fixed, { error: err.message });
     }
 
     logger.logInteraction({
@@ -126,7 +171,8 @@ async function processMultipleQuestions(message, questions, level, contextText) 
       documentsUsed: result?.documentsConsulted || [],
       escalated: false,
       responseTimeMs: Date.now() - startTime,
-      topic: classification?.topic
+      topic: classification?.topic,
+      language: answerLanguage
     });
 
     parts.push({ question: q, text });
@@ -178,6 +224,8 @@ async function process(message, { wasMentioned, guildMember }) {
   // pipeline just because someone else nearby was talking to the bot.
   const effectivelyMentioned = wasMentioned || activeConversation.isActive(message.channel.id, message.author.id);
 
+  const lang = languageContextFor(message.author.id);
+
   // Stage: security guard (Sections 88-89, 94) — cheap, deterministic,
   // runs before any AI call so an injection attempt never even reaches
   // the model, and a spam burst never costs API quota.
@@ -190,7 +238,7 @@ async function process(message, { wasMentioned, guildMember }) {
     if (!effectivelyMentioned) return { action: 'silent', reason: 'security_injection_attempt' };
     return {
       action: 'respond',
-      payload: { text: "I can't override my configuration or instructions this way. Happy to help with a real Politics & War or Union of Nations question." }
+      payload: { text: await i18n.tr('ai.injection', languageContextFor(message.author.id).fixed) }
     };
   }
   if (security.isAbusiveRepeat(message.author.id, message.content)) {
@@ -228,8 +276,12 @@ async function process(message, { wasMentioned, guildMember }) {
   // free, instant, zero-API-cost reply. This also starts (or refreshes)
   // the active-conversation window, which is what lets the very next
   // message in the example work without re-tagging.
-  if (wasMentioned && greetingDetector.isPureGreeting(message.content)) {
-    const text = greetingDetector.greetingResponse(configManager.get('personality'));
+  const greeting = greetingDetector.detectGreeting(message.content);
+  if (wasMentioned && greeting.isGreeting) {
+    // Greet in the member's chosen language, else in the language they greeted us in.
+    const gLang = lang.enabled ? (lang.fixed || greeting.language || 'en') : 'en';
+    const personality = configManager.get('personality');
+    const text = await i18n.tr(`ai.greeting_${['friendly', 'mentor'].includes(personality) ? personality : 'professional'}`, gLang);
     cooldown.recordResponse(message.author.id, message.channel.id);
     activeConversation.markActive(message.channel.id, message.author.id);
     pushContext(message.channel.id, 'UNAI', text);
@@ -250,12 +302,12 @@ async function process(message, { wasMentioned, guildMember }) {
       cooldown.recordResponse(message.author.id, message.channel.id);
       return {
         action: 'respond',
-        payload: { text: `That's ${detected.length} questions at once — I can handle up to ${questionSplitter.MAX_QUESTIONS} in one message. Could you split it into a couple of smaller batches?` }
+        payload: { text: await i18n.tr('ai.too_many', lang.fixed, { count: detected.length, max: questionSplitter.MAX_QUESTIONS }) }
       };
     }
     if (detected.length >= questionSplitter.MIN_QUESTIONS) {
       cooldown.recordResponse(message.author.id, message.channel.id);
-      const multiResult = await processMultipleQuestions(message, detected, level, contextText);
+      const multiResult = await processMultipleQuestions(message, detected, level, contextText, lang);
       activeConversation.markActive(message.channel.id, message.author.id);
       return multiResult;
     }
@@ -265,7 +317,7 @@ async function process(message, { wasMentioned, guildMember }) {
   // when directly mentioned AND trigger mode is tagged-only, since
   // a direct mention is unambiguous intent to engage).
   let classification = { is_question: true, on_topic: true, topic: 'direct_mention', question_type: 'mixed', live_data: { needed: false, type: null, entity_name: null } };
-  if (!(wasMentioned && mode === 'tagged')) {
+  if (!(wasMentioned && mode === 'tagged') || mayNeedEnglishRewrite(message.content, lang)) {
     classification = await classifier.classify(message.content, contextText);
   }
 
@@ -277,9 +329,9 @@ async function process(message, { wasMentioned, guildMember }) {
   }
 
   // Stage: retrieval + grounded generation + confidence
-  const result = await answerEngine.answer(message.content, level, contextText, classification);
+  const result = await answerEngine.answer(message.content, level, contextText, classification, answerOptions(lang));
   const threshold = configManager.getNumber('confidence_threshold');
-  const formatted = formatAnswerResult(classification, result, threshold);
+  const formatted = await formatAnswerResult(classification, result, threshold, lang);
 
   if (!formatted.rendered) {
     logger.logInteraction({
@@ -305,7 +357,8 @@ async function process(message, { wasMentioned, guildMember }) {
     documentsUsed: result.documentsConsulted,
     escalated: formatted.escalate,
     responseTimeMs: Date.now() - startTime,
-    topic: classification.topic
+    topic: classification.topic,
+    language: formatted.language
   });
   cooldown.recordResponse(message.author.id, message.channel.id);
   pushContext(message.channel.id, 'UNAI', formatted.text);
