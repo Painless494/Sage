@@ -26,7 +26,7 @@ const data = new SlashCommandBuilder()
   .addSubcommand(sc => sc.setName('reset').setDescription('Delete your saved language preferences'))
   .addSubcommandGroup(g => g.setName('admin').setDescription('Server-wide translation controls (High Government and above)')
     .addSubcommand(sc => sc.setName('status').setDescription('Show server-wide translation settings and today\'s usage'))
-    .addSubcommand(sc => sc.setName('toggle').setDescription('Turn all translation (Apps menu, 🌐, /translate) on or off')
+    .addSubcommand(sc => sc.setName('toggle').setDescription('Turn all translation (Apps menu, 🌐, /translate, /write) on or off')
       .addBooleanOption(o => o.setName('enabled').setDescription('Enabled?').setRequired(true)))
     .addSubcommand(sc => sc.setName('responses').setDescription('Turn multilingual UNAI answers on or off')
       .addBooleanOption(o => o.setName('enabled').setDescription('Answer in members\' languages?').setRequired(true)))
@@ -36,6 +36,9 @@ const data = new SlashCommandBuilder()
       .addIntegerOption(o => o.setName('per_user_hour').setDescription('Translations per member per hour').setRequired(false).setMinValue(1).setMaxValue(100))
       .addIntegerOption(o => o.setName('per_user_day').setDescription('Translations per member per 24 hours').setRequired(false).setMinValue(1).setMaxValue(500))
       .addIntegerOption(o => o.setName('per_server_day').setDescription('Translations for the whole server per day').setRequired(false).setMinValue(1).setMaxValue(5000))
+      .addIntegerOption(o => o.setName('write_per_hour').setDescription('Writing translations per member per hour').setRequired(false).setMinValue(1).setMaxValue(100))
+      .addIntegerOption(o => o.setName('write_per_day').setDescription('Writing translations per member per 24 hours').setRequired(false).setMinValue(1).setMaxValue(500))
+      .addIntegerOption(o => o.setName('write_per_server_day').setDescription('Writing translations server-wide per day (inside the overall cap)').setRequired(false).setMinValue(1).setMaxValue(5000))
       .addIntegerOption(o => o.setName('per_minute').setDescription('Server-wide translations per minute').setRequired(false).setMinValue(1).setMaxValue(60))
       .addIntegerOption(o => o.setName('max_chars').setDescription('Longest text translated at once').setRequired(false).setMinValue(200).setMaxValue(4000)))
     .addSubcommand(sc => sc.setName('quota').setDescription('Tell UNAI your Gemini free requests/day (from Google AI Studio)')
@@ -64,7 +67,8 @@ async function viewSettings(interaction) {
     '**Your language settings**',
     `**UNAI answers you in:** ${describe(prefs.response, '*Auto-detect — I match the language you write in*')}`,
     `**Messages translate into:** ${translationLine}`,
-    `**Translations used:** ${s.userHour} of ${s.userHourLimit} this hour · ${s.userDay} of ${s.userDayLimit} in the last 24 hours`,
+    `**Reading translations used:** ${s.userHour} of ${s.userHourLimit} this hour · ${s.userDay} of ${s.userDayLimit} in the last 24 hours`,
+    `**Writing translations used (/write, Reply in their language, Back-translate):** ${s.outHour} of ${s.outHourLimit} this hour · ${s.outDay} of ${s.outDayLimit} in the last 24 hours`,
     '',
     'Change either with `/language`. Translate a message with long-press / right-click → **Apps → Translate Message** (private, only you see it) or react to it with 🌐 (delivered by DM).',
     '*UNAI stores just your two language choices — never message text or translations.*'
@@ -93,8 +97,8 @@ async function adminStatus(interaction) {
     `**Translation:** ${on('translation_enabled')} · **🌐 reactions:** ${on('translation_reactions_enabled')} · **Multilingual answers:** ${on('multilingual_enabled')}`,
     `**AI:** Gemini only (${ai.isFreeOnly() ? 'free-only mode ON' : '⚠️ FREE_ONLY_MODE is off'}) · translation model: \`${q.model}\` ${q.sharesQuota ? '(shares its free quota with chat)' : '(own free quota)'}`,
     `**Free quota used today (${q.sharesQuota ? 'chat + translation' : 'translation'}):** ${meter(q.bucketUsed, q.freeBudget)} — translation pauses at ${q.stopAt}`,
-    `**Translations today (server):** ${meter(q.serverToday, l.serverLimit)} · **cache hits:** ${q.cacheHits} · **blocked by limits:** ${q.limitBlocks} · **blocked by quota:** ${q.quotaBlocks} · **failures:** ${q.failures}`,
-    `**Limits:** ${l.userHourLimit}/member/hour · ${l.userDayLimit}/member/day · ${configManager.get('translation_rpm_limit')}/minute · ${configManager.get('translation_max_chars')} characters per request · cache ${configManager.get('translation_cache_minutes')} min (memory only)`,
+    `**Translations today (server, all kinds):** ${meter(q.serverToday, l.serverLimit)} · **of which writing:** ${meter(q.serverOutToday, l.serverOutLimit)} · **cache hits:** ${q.cacheHits} · **blocked by limits:** ${q.limitBlocks} · **blocked by quota:** ${q.quotaBlocks} · **failures:** ${q.failures}`,
+    `**Limits — reading:** ${l.userHourLimit}/member/hour · ${l.userDayLimit}/member/day · **writing:** ${l.outHourLimit}/member/hour · ${l.outDayLimit}/member/day · ${configManager.get('translation_rpm_limit')}/minute · ${configManager.get('translation_max_chars')} characters per request · cache ${configManager.get('translation_cache_minutes')} min (memory only)`,
     q.pausedUntil ? `⏸️ **Paused — free quota reached.** Resumes ${flow.when(q.pausedUntil)}.` : `The free quota resets ${flow.when(q.resetsAt)} (midnight Pacific).`,
     `**Blocked channels:** translation ${configManager.getBool('translation_in_blocked_channels') ? 'allowed' : 'not allowed'}`
   ];
@@ -143,7 +147,8 @@ async function execute(interaction) {
 
     if (sub === 'limits') {
       const map = [['per_user_hour', 'translation_user_hourly_limit'], ['per_user_day', 'translation_user_daily_limit'],
-        ['per_server_day', 'translation_global_daily_limit'], ['per_minute', 'translation_rpm_limit'], ['max_chars', 'translation_max_chars']];
+        ['per_server_day', 'translation_global_daily_limit'], ['write_per_hour', 'write_user_hourly_limit'], ['write_per_day', 'write_user_daily_limit'],
+        ['write_per_server_day', 'write_global_daily_limit'], ['per_minute', 'translation_rpm_limit'], ['max_chars', 'translation_max_chars']];
       let changed = 0;
       for (const [opt, key] of map) {
         const v = interaction.options.getInteger(opt);

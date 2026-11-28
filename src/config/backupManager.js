@@ -45,7 +45,7 @@ function exportBackup() {
       FROM knowledge_sources
     `).all(),
     sheetData: db.prepare('SELECT document_id, data FROM sheet_data').all(),
-    languagePrefs: db.prepare('SELECT discord_id, response_language, translation_language FROM member_language_prefs').all()
+    languagePrefs: db.prepare('SELECT discord_id, response_language, translation_language, write_language FROM member_language_prefs').all()
   };
 }
 
@@ -164,12 +164,12 @@ async function importBackup(backup) {
 
   // --- Member language preferences (older backups simply don't have this key).
   const setLang = db.prepare(`
-    INSERT INTO member_language_prefs (discord_id, response_language, translation_language) VALUES (?, ?, ?)
-    ON CONFLICT(discord_id) DO UPDATE SET response_language = excluded.response_language, translation_language = excluded.translation_language
+    INSERT INTO member_language_prefs (discord_id, response_language, translation_language, write_language) VALUES (?, ?, ?, ?)
+    ON CONFLICT(discord_id) DO UPDATE SET response_language = excluded.response_language, translation_language = excluded.translation_language, write_language = excluded.write_language
   `);
   let languagePrefsRestored = 0;
   for (const row of backup.languagePrefs || []) {
-    setLang.run(row.discord_id, row.response_language || null, row.translation_language || null);
+    setLang.run(row.discord_id, row.response_language || null, row.translation_language || null, row.write_language || null);
     languagePrefsRestored++;
   }
 

@@ -183,10 +183,12 @@ Your bot is now running 24/7. Railway restarts it automatically if it crashes (`
 | `/faq clear` | Wipe the entire FAQ (confirmation button; numbering restarts at 1) |
 | `/language language:German applies_to:both\|responses\|translations` | Members: choose the language UNAI answers in and/or translates into (`Auto-detect` matches what you write) |
 | Apps → **Translate Message** | Long-press / right-click any message: private translation, only you see it |
+| `/write language:German tone:Formal` | Write in your own language; get a natural translation to copy and send (private form + private result; language is remembered) |
+| Apps → **Reply in their language** | Long-press a message, type your reply in your language, get it translated using their message as context |
 | 🌐 reaction | React to any message: translation arrives by DM, your reaction is removed |
 | `/translate text` / `/translate message link:...` | Private translation of typed text or a message link |
 | `/translation-settings view` / `reset` | See or delete your language settings |
-| `/translation-settings admin status/toggle/reactions/responses/limits/quota/model/resume/blocked-channels` | Free-quota meter, limits and switches |
+| `/translation-settings admin status/toggle/reactions/responses/limits/quota/model/resume/blocked-channels` (limits include the separate writing allowance) | Free-quota meter, limits and switches |
 | `/profile save/load/list/delete` | Save/apply named configuration snapshots (e.g. `war-mode`, `peace-mode`) |
 | `/backup export` / `/backup import` | Download or restore a full backup (config, channels, topics, permissions, FAQ, documents) |
 | `/review recent` / `/review inspect` / `/review rate` | Review past AI responses, in summary or full detail |

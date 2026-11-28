@@ -29,8 +29,10 @@ Google's terms say that once a billing account is activated, all use of that pro
 
 | Limit | Default | Change with |
 |---|---|---|
-| Per member | 4 / hour, 10 / 24 h | `admin limits` |
-| Whole server | 150 / day (Pacific day), 4 / minute | `admin limits` |
+| Reading, per member | 4 / hour, 10 / 24 h | `admin limits` |
+| Writing (`/write`, Reply in their language, Back-translate), per member | 6 / hour, 15 / 24 h | `admin limits write_per_hour/write_per_day` |
+| Writing, whole server | 50 / day — **inside** the overall 150, never on top | `admin limits write_per_server_day` |
+| Whole server, all translation kinds together | 150 / day (Pacific day), 4 / minute | `admin limits` |
 | Length | 1,500 characters per request | `admin limits max_chars` |
 | Free allowance assumed | 500 requests / day | `admin quota` |
 | Cache | 6 hours, memory only | config `translation_cache_minutes` |
@@ -60,3 +62,7 @@ All counters are stored in the database (member ID + timestamp, never text), so 
 - Needs the Message Reactions intent (already requested; not privileged) and **Manage Messages** in each channel for UNAI to remove the member's 🌐 afterwards. Without it, everything works but the reaction stays.
 - A reaction can't carry the member's Discord app language, so members without a saved preference receive English; the DM tells them to use `/language`.
 - If you don't want any DMs, turn it off: `/translation-settings admin reactions enabled:false`. Apps → Translate Message is unaffected.
+
+## Writing translations (outgoing) and the limits
+
+`/write` and Apps → Reply in their language have their own allowance so they can't use up what reading translations need, and the overall caps still apply: reading and writing together can never exceed 150/day, and the 90% free-quota stop and quota pause stop writing exactly as they stop reading. Back-translate is a separate, explicit request that counts as one more writing translation. Drafts are never cached and never truncated (a too-long draft is refused), and are kept in memory only while the result's buttons are active (5 minutes). When any allowance is reached, the feature stops until that limit resets, and the member is told when.

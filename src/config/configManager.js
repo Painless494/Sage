@@ -33,7 +33,10 @@ const DEFAULTS = {
   translation_user_hourly_limit: '4',      // per member, rolling hour
   translation_user_daily_limit: '10',      // per member, rolling 24 hours
   translation_rpm_limit: '4',              // whole server, per minute (free tiers allow ~10/min shared with chat)
-  translation_global_daily_limit: '150',   // whole server, per Pacific-time day (when the free quota resets)
+  translation_global_daily_limit: '150',   // whole server, ALL translations (incoming + outgoing), per Pacific-time day
+  write_user_hourly_limit: '6',            // outgoing (/write, Reply in their language, back-translate): per member per hour
+  write_user_daily_limit: '15',            // outgoing: per member per rolling 24 hours
+  write_global_daily_limit: '50',          // outgoing: whole server per day — counts INSIDE the 150 above, never on top   // whole server, per Pacific-time day (when the free quota resets)
   free_tier_daily_requests: '500',         // YOUR model's free requests/day — copy from Google AI Studio's rate-limit page
   translation_cache_minutes: '360',        // in-memory only; 0 disables the cache
   translation_in_blocked_channels: 'false',// allow translating messages from UNAI-blocked channels

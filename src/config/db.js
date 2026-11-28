@@ -233,6 +233,8 @@ addColumnIfMissing('logs', 'topic TEXT');
 addColumnIfMissing('logs', 'language TEXT');
 addColumnIfMissing('faq', 'updated_at TEXT');
 addColumnIfMissing('faq', 'edited_by TEXT');
+addColumnIfMissing('member_language_prefs', 'write_language TEXT');
+addColumnIfMissing('translation_events', "kind TEXT DEFAULT 'in'");
 // 1 = Doctrine/Constitution/official policy & resolutions (highest authority)
 // 2 = Internal guides and handbooks
 // 3 = Official Politics & War documentation

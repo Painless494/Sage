@@ -98,7 +98,7 @@ function noteError(err) {
 }
 
 // ---------- usage counting ----------
-const TRANSLATION_PURPOSES = ['translate', 'translate_ui'];
+const TRANSLATION_PURPOSES = ['translate', 'translate_ui', 'translate_write'];
 
 function callsToday() {
   const since = sqliteTs(pacificDayStart());
@@ -146,11 +146,12 @@ function snapshot() {
   const { translation, chat } = callsToday();
   const day = db.prepare('SELECT * FROM translation_daily WHERE day = ?').get(pacificDayKey()) || {};
   const serverToday = db.prepare('SELECT COUNT(*) AS c FROM translation_events WHERE ts >= ?').get(pacificDayStart()).c;
+  const serverOutToday = db.prepare("SELECT COUNT(*) AS c FROM translation_events WHERE ts >= ? AND kind = 'out'").get(pacificDayStart()).c;
   return {
     model: translationModel(), sharesQuota: sharesQuotaWithChat(),
     freeBudget: budget, translationCalls: translation, chatCalls: chat,
     bucketUsed: budgetUsed(), stopAt: Math.floor(budget * BUDGET_STOP_FRACTION),
-    serverToday, cacheHits: day.cache_hits || 0, limitBlocks: day.limit_blocks || 0,
+    serverToday, serverOutToday, cacheHits: day.cache_hits || 0, limitBlocks: day.limit_blocks || 0,
     quotaBlocks: day.quota_blocks || 0, failures: day.failures || 0,
     pausedUntil: pausedUntil(translationModel()), resetsAt: nextReset()
   };

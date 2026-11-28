@@ -31,6 +31,19 @@ I could not run these myself: my build environment has no Discord connection or 
 - [ ] Message of 3,000+ characters: translated first 1,500, with the "(Only the first …)" line; long output arrives in several private messages.
 - [ ] Message with an `@everyone` in it: translation doesn't ping anyone.
 
+## D2. Writing in another language (/write and Reply in their language)
+- [ ] `/write language:German`: a form with a big text box opens; submit an English message; the result arrives privately and long-press → Copy Text copies **only** the German text.
+- [ ] Run `/write` again with no language: German is pre-selected (remembered). Choose another language: it works even though your saved preferences say something else.
+- [ ] Try all three tones with the same message (`Keep original`, `Friendly`, `Formal / diplomatic`): formal uses formal address (Sie / vous / usted) and an official register.
+- [ ] Press **Back-translate**: the meaning is shown in your language, and `/translation-settings view` shows your writing usage went up by one.
+- [ ] Press **Another language** and type "Français": the same draft comes back in French.
+- [ ] Long-press a German message → Apps → **Reply in their language**: the form opens with German pre-filled; type your reply in English; the result reads naturally in context. Change the language field to something invalid: your text is handed back, nothing is charged.
+- [ ] `/write reply_to:<link to a message>`: with a message you can read, it's used as context; with one in a channel you can't see (or a blacklisted one) you get a note and it is ignored.
+- [ ] A draft over 1,500 characters is refused with the count, never cut.
+- [ ] Nothing is ever posted to the channel.
+- [ ] Limits: `admin limits write_per_hour:1`, then write twice: second is refused with minutes remaining; reading translations still work. Restore afterwards.
+- [ ] A blacklisted channel and lockdown both refuse `/write` and the Reply menu.
+
 ## E. Limits and free-quota protection
 - [ ] `/translation-settings admin limits per_user_hour:1`, then translate twice: second is refused with minutes remaining. Restart the bot: still refused.
 - [ ] `/translation-settings admin quota free_requests_per_day:10`, translate ~9 different texts: translation stops with "free translation allowance has been reached … resumes <time>" and no more AI calls happen. Reset your values afterwards.

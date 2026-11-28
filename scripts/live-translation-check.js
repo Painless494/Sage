@@ -5,7 +5,9 @@
 // (UNGA, UNSC, SG, MILCOM, FA, IA, MDP, ODP, Protectorate, Military Maintenance
 // Requirements, city builds) through the same translate() the bot uses, and checks
 // that acronyms and protected terms come back intact. It stops at the first quota
-// error and never calls anything but Gemini. Uses ~16 requests of the day's quota.
+// error and never calls anything but Gemini. Uses ~22 requests of the day's quota (16 reading,
+// 6 writing). The writing cases also check that the formal/diplomatic tone is honoured only by
+// eye — read those outputs yourself.
 // Read the printed translations yourself too — the automatic checks only cover
 // terminology preservation, not overall fluency.
 // ============================================================
@@ -31,6 +33,16 @@ const CASES = [
   ['ar', 'The UNGA and UNSC both ratified the MDP; the Protectorate keeps its ODP.', ['UNGA', 'UNSC', 'MDP', 'ODP']]
 ];
 
+// Writing (outgoing): [target, tone, English draft, optional context, terms that must survive]
+const WRITE_CASES = [
+  ['de', 'formal', 'Dear Secretary-General, the UNSC would like to propose an MDP with your alliance. Please let FA know whether you accept.', '', ['UNSC', 'MDP', 'FA']],
+  ['fr', 'formal', 'We kindly ask your Foreign Affairs team to review the ODP before the UNGA vote.', '', ['ODP', 'UNGA']],
+  ['es', 'friendly', 'Hey! MILCOM says you are below the Military Maintenance Requirements, can you fix your city build today?', '', ['MILCOM']],
+  ['pt', 'keep', 'Thanks for the protectorate offer, we will answer after the SG reviews it.', 'Podemos oferecer proteção à sua aliança?', ['SG']],
+  ['de', 'keep', 'lol ok sounds good, send me the MMR numbers and I will raid with you', 'Hast du Zeit für einen Raid heute Abend?', ['MMR', 'raid']],
+  ['ar', 'formal', 'The UNGA and UNSC both ratified the MDP; we thank IA for their work.', '', ['UNGA', 'UNSC', 'MDP', 'IA']]
+];
+
 (async () => {
   let ok = 0, warned = 0;
   for (const [target, text, terms] of CASES) {
@@ -45,5 +57,18 @@ const CASES = [
       process.exit(2);
     }
   }
-  console.log(`\n${ok} of ${CASES.length} passed the terminology check${warned ? `, ${warned} need a look` : ''}.`);
+  console.log('\n===== Writing (outgoing) =====');
+  for (const [target, tone, draft, context, terms] of WRITE_CASES) {
+    try {
+      const out = await service.translateOutgoing({ draft, targetCode: target, tone, context });
+      const missing = terms.filter(t => !new RegExp(`(^|[^\\p{L}])${t}([^\\p{L}]|$)`, 'iu').test(out));
+      console.log(`\n[${target} · ${tone}]${context ? ` (replying to: ${context})` : ''}\n  in : ${draft}\n  out: ${out.replace(/\n/g, ' ⏎ ')}`);
+      if (missing.length) { warned++; console.log(`  ⚠ terms not found unchanged: ${missing.join(', ')}`); } else { ok++; console.log('  ✓ terminology preserved'); }
+    } catch (err) {
+      console.error(`\nStopped: ${err.message}`);
+      if (err.isQuota) console.error('Free quota reached — nothing further was attempted. Try again after the reset.');
+      process.exit(2);
+    }
+  }
+  console.log(`\n${ok} of ${CASES.length + WRITE_CASES.length} passed the terminology check${warned ? `, ${warned} need a look` : ''}.`);
 })();

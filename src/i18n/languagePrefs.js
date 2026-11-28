@@ -15,23 +15,25 @@ const db = require('../config/db');
 const languages = require('./languages');
 
 function get(userId) {
-  const row = db.prepare('SELECT response_language, translation_language FROM member_language_prefs WHERE discord_id = ?').get(userId);
+  const row = db.prepare('SELECT response_language, translation_language, write_language FROM member_language_prefs WHERE discord_id = ?').get(userId);
   return {
     response: row?.response_language || null,
     translation: row?.translation_language || null,
+    write: row?.write_language || null,   // last language chosen in /write, so it can be pre-selected next time
     saved: !!row
   };
 }
 
-function upsert(userId, response, translation) {
+function upsert(userId, response, translation, write) {
   db.prepare(`
-    INSERT INTO member_language_prefs (discord_id, response_language, translation_language, updated_at)
-    VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+    INSERT INTO member_language_prefs (discord_id, response_language, translation_language, write_language, updated_at)
+    VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
     ON CONFLICT(discord_id) DO UPDATE SET
       response_language = excluded.response_language,
       translation_language = excluded.translation_language,
+      write_language = excluded.write_language,
       updated_at = CURRENT_TIMESTAMP
-  `).run(userId, response, translation);
+  `).run(userId, response, translation, write);
 }
 
 /**
@@ -43,11 +45,12 @@ function set(userId, changes) {
   const cur = get(userId);
   const response = 'response' in changes ? changes.response : cur.response;
   const translation = 'translation' in changes ? changes.translation : cur.translation;
-  if (response === null && translation === null) {
+  const write = 'write' in changes ? changes.write : cur.write;
+  if (response === null && translation === null && write === null) {
     remove(userId); // nothing left worth storing
     return;
   }
-  upsert(userId, response, translation);
+  upsert(userId, response, translation, write);
 }
 
 function remove(userId) {
@@ -67,7 +70,7 @@ function interfaceLanguage(userId, discordLocale) {
 }
 
 function exportAll() {
-  return db.prepare('SELECT discord_id, response_language, translation_language FROM member_language_prefs').all();
+  return db.prepare('SELECT discord_id, response_language, translation_language, write_language FROM member_language_prefs').all();
 }
 
 module.exports = { get, set, remove, effectiveTranslationLanguage, interfaceLanguage, exportAll };

@@ -7,7 +7,7 @@
 // "Translate Message" app command (long-press / right-click).
 // Results are always private to you.
 // ============================================================
-const { SlashCommandBuilder, PermissionFlagsBits } = require('discord.js');
+const { SlashCommandBuilder } = require('discord.js');
 const i18n = require('../i18n/i18n');
 const languages = require('../i18n/languages');
 const languagePrefs = require('../i18n/languagePrefs');
@@ -16,8 +16,6 @@ const flow = require('../translation/translateFlow');
 
 const category = 'Language & Translation';
 const memberFacing = true;
-
-const MESSAGE_LINK = /^https?:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/channels\/(\d+)\/(\d+)\/(\d+)\/?$/i;
 
 const data = new SlashCommandBuilder()
   .setName('translate')
@@ -31,23 +29,6 @@ const data = new SlashCommandBuilder()
 
 async function autocomplete(interaction) {
   return flow.respondWithLanguageChoices(interaction);
-}
-
-/** Fetches a message by link only if the requesting member can read it themselves. */
-async function fetchReadableMessage(interaction, link) {
-  const m = MESSAGE_LINK.exec(link.trim());
-  if (!m || m[1] !== interaction.guildId) return { error: 'tr.bad_link' };
-
-  const channel = await interaction.guild.channels.fetch(m[2]).catch(() => null);
-  if (!channel?.isTextBased?.()) return { error: 'tr.not_found' };
-
-  const perms = channel.permissionsFor(interaction.member);
-  if (!perms?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory])) {
-    return { error: 'tr.not_found' }; // same answer as "doesn't exist" so it can't be used to probe channels
-  }
-  const message = await channel.messages.fetch(m[3]).catch(() => null);
-  if (!message) return { error: 'tr.not_found' };
-  return { message, channel };
 }
 
 async function execute(interaction) {
@@ -71,7 +52,7 @@ async function execute(interaction) {
   let rawText;
 
   if (sub === 'message') {
-    const found = await fetchReadableMessage(interaction, interaction.options.getString('link'));
+    const found = await flow.fetchReadableMessage(interaction, interaction.options.getString('link'));
     if (found.error) return interaction.editReply({ content: say(found.error) });
     channelForChecks = found.channel;
     rawText = service.extractMessageText(found.message);

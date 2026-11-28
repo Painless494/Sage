@@ -40,6 +40,28 @@ module.exports = {
   'tr.not_found': 'I couldn\'t find that message, or you don\'t have access to it.',
   'tr.bad_link': 'That doesn\'t look like a link to a message in this server.',
 
+  // --- /write and Reply in their language ---
+  'wr.modal_title': 'Write in another language',
+  'wr.modal_message': 'Your message',
+  'wr.modal_message_ph': 'Write in your own language…',
+  'wr.modal_language': 'Translate into',
+  'wr.modal_language_ph': 'e.g. German, Français, 日本語',
+  'wr.modal_tone': 'Tone: keep, friendly or formal',
+  'wr.modal_tone_ph': 'Leave empty to keep your own tone',
+  'wr.header': 'Your message in **{language}** · {tone}',
+  'wr.footer': 'Copy the text above and send it yourself. Nothing was posted.',
+  'wr.tone_keep': 'original tone',
+  'wr.tone_friendly': 'friendly',
+  'wr.tone_formal': 'formal / diplomatic',
+  'wr.back_header': '↩️ Back-translation ({language}) — to check the meaning:',
+  'wr.btn_back': 'Back-translate',
+  'wr.btn_other': 'Another language',
+  'wr.too_long': 'That message is {length} characters; the limit is {max}. Please shorten it and try again.',
+  'wr.no_language': 'Choose a language: use the language option, or run /write once with one so I can remember it.',
+  'wr.limit_out_global': 'The server\'s daily allowance for writing translations has been used. It resets {when}.',
+  'wr.same_language': 'Your message already seems to be in {language}, so I left it as it is.',
+  'wr.context_unavailable': 'I couldn\'t read the message you pointed to, so I translated without it.',
+
   // --- /language ---
   'lang.saved_both': 'Done — UNAI will answer you in **{language}**, and translate messages into **{language}** by default.',
   'lang.saved_responses': 'Done — UNAI will now answer you in **{language}**.',

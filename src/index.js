@@ -22,6 +22,8 @@ const languageCommand = require('./commands/languageCommand');
 const translateCommand = require('./commands/translateCommand');
 const translateMessageCommand = require('./commands/translateMessageCommand');
 const translationSettingsCommand = require('./commands/translationSettingsCommand');
+const writeCommand = require('./commands/writeCommand');
+const replyInTheirLanguageCommand = require('./commands/replyInTheirLanguageCommand');
 const botCapabilities = require('./engine/botCapabilities');
 const reactionTranslate = require('./translation/reactionTranslate');
 const freeQuota = require('./translation/freeQuota');
@@ -43,7 +45,8 @@ const client = new Client({
 client.commands = new Collection();
 for (const cmd of [
   aiCommand, knowledgeCommand, faqCommand, reviewCommand, profileCommand, backupCommand, sourcesCommand, pnwCommand, helpCommand,
-  languageCommand, translateCommand, translateMessageCommand, translationSettingsCommand
+  languageCommand, translateCommand, translateMessageCommand, translationSettingsCommand,
+  writeCommand, replyInTheirLanguageCommand
 ]) {
   client.commands.set(cmd.data.name, cmd);
 }
