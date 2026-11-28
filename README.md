@@ -183,9 +183,10 @@ Your bot is now running 24/7. Railway restarts it automatically if it crashes (`
 | `/faq clear` | Wipe the entire FAQ (confirmation button; numbering restarts at 1) |
 | `/language language:German applies_to:both\|responses\|translations` | Members: choose the language UNAI answers in and/or translates into (`Auto-detect` matches what you write) |
 | Apps → **Translate Message** | Long-press / right-click any message: private translation, only you see it |
+| 🌐 reaction | React to any message: translation arrives by DM, your reaction is removed |
 | `/translate text` / `/translate message link:...` | Private translation of typed text or a message link |
 | `/translation-settings view` / `reset` | See or delete your language settings |
-| `/translation-settings admin status/toggle/responses/limits/provider/blocked-channels` | Server-wide controls and cost limits |
+| `/translation-settings admin status/toggle/reactions/responses/limits/quota/model/resume/blocked-channels` | Free-quota meter, limits and switches |
 | `/profile save/load/list/delete` | Save/apply named configuration snapshots (e.g. `war-mode`, `peace-mode`) |
 | `/backup export` / `/backup import` | Download or restore a full backup (config, channels, topics, permissions, FAQ, documents) |
 | `/review recent` / `/review inspect` / `/review rate` | Review past AI responses, in summary or full detail |
@@ -193,7 +194,7 @@ Your bot is now running 24/7. Railway restarts it automatically if it crashes (`
 
 ### Multilingual support & translation
 
-UNAI answers members in their own language and offers private, on-demand message translation. Full architecture, provider assessment, cost estimates and limitations: [`docs/MULTILINGUAL.md`](docs/MULTILINGUAL.md).
+UNAI answers members in their own language and offers private, on-demand message translation. Architecture and limitations: [`docs/MULTILINGUAL.md`](docs/MULTILINGUAL.md). Free-only guarantee, limits and quota protection: [`docs/FREE_TIER.md`](docs/FREE_TIER.md). Server test steps: [`docs/LIVE_TEST_CHECKLIST.md`](docs/LIVE_TEST_CHECKLIST.md). Proposed catch-up translation (not built): [`docs/CONVERSATION_TRANSLATION_ASSESSMENT.md`](docs/CONVERSATION_TRANSLATION_ASSESSMENT.md). **Use a Gemini key from a Google project with no billing account.**
 
 After updating, just run `npm start`: it installs any changed dependencies (`prestart` → `scripts/ensure-deps.js`) and the bot registers its own commands on startup (skipped when unchanged; set `AUTO_REGISTER_COMMANDS=false` to opt out). On Railway the build already runs `npm install` on every deploy. `npm run deploy-commands` still works as a manual force. No new Discord permissions or intents are needed. `npm test` runs the automated checks.
 

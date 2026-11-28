@@ -187,6 +187,28 @@ CREATE TABLE IF NOT EXISTS ui_translations (
   PRIMARY KEY (lang, key)
 );
 
+-- Translation usage accounting. Stores WHO used a translation and WHEN — never any
+-- message text. One row per translation that called the AI provider (cache hits
+-- aren't recorded here). Backs the per-member hourly/daily limits, the server-wide
+-- daily limit and the per-minute cap, so none of them reset when the bot restarts.
+CREATE TABLE IF NOT EXISTS translation_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  discord_id TEXT NOT NULL,
+  ts INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_translation_events_user ON translation_events (discord_id, ts);
+CREATE INDEX IF NOT EXISTS idx_translation_events_ts ON translation_events (ts);
+
+-- Per-day counters for the admin usage view (Pacific-time day, matching when
+-- Gemini's free daily quota resets). Counters only.
+CREATE TABLE IF NOT EXISTS translation_daily (
+  day TEXT PRIMARY KEY,
+  cache_hits INTEGER DEFAULT 0,
+  limit_blocks INTEGER DEFAULT 0,
+  quota_blocks INTEGER DEFAULT 0,
+  failures INTEGER DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS sheet_data (
   document_id INTEGER PRIMARY KEY,
   data TEXT NOT NULL, -- JSON: [{name, headers: [...], rows: [[...], ...]}, ...] — one entry per tab

@@ -18,8 +18,7 @@
 // ============================================================
 const crypto = require('crypto');
 const db = require('../config/db');
-const ai = require('../ai/providerManager');
-const configManager = require('../config/configManager');
+const freeAi = require('../translation/freeAi');
 const languages = require('./languages');
 const EN = require('./uiStrings');
 
@@ -69,9 +68,9 @@ Rules:
 - Do not add or remove sentences.
 Respond with ONLY the JSON object.`;
 
-  const raw = await ai.chat(
+  const raw = await freeAi.chat(
     [{ role: 'system', content: system }, { role: 'user', content: JSON.stringify(source) }],
-    { json: true, purpose: 'translate_ui', maxTokens: 4096, provider: configManager.get('translation_provider') }
+    { purpose: 'translate_ui', maxTokens: 4096, json: true }
   );
 
   const parsed = parseJsonLoose(raw);

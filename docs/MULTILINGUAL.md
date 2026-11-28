@@ -15,7 +15,7 @@ Member message ─► decisionEngine (unchanged gates: blocked channels, lockdow
                       └─ fixed wording (deferrals, greetings…) ─► i18n cache (translated once, ever)
 
 Long-press / right-click ─► Apps ─► Translate Message ─► private prompt ─► confirm
-   ─► limits.reserve ─► translationService (AI provider) ─► private, paginated reply
+   ─► limits.reserve ─► translationService (free Gemini only) ─► private, paginated reply
 ```
 
 Two **independent** settings per member (`member_language_prefs`):
@@ -38,33 +38,15 @@ Yes. Gemini Flash-Lite (current default), GPT-4o-mini and Claude all read and wr
 
 Fixed wording around answers ("I'm not confident enough…", greetings, button labels) is translated **once per language, in a single call**, stored in `ui_translations`, and served from memory afterwards. English never calls the AI.
 
-## 3. Provider assessment
+## 3. Provider decision (updated: free only)
 
-I could not browse or call any provider from my build environment, so treat the figures as general knowledge to verify, not benchmarks.
+Translation uses **only Gemini's free tier, Flash-Lite models**, with no paid fallback and no provider setting. The earlier admin option to route translation to OpenAI or Anthropic has been removed. Why LLM-based translation at all (rather than a classic engine): tone, slang, game jargon and the TUN glossary survive far better, and language detection is free in the same call. Google Cloud Translation and DeepL are not used: they need extra credentials and may bill. See `docs/FREE_TIER.md` for the guarantee, its one prerequisite (the API key's project must have no billing account), limits, caching and the usage indicator.
 
-| Option | Breadth | Tone / context / game jargon | Extra setup | Verdict |
-|---|---|---|---|---|
-| **Your existing LLM provider** (Gemini / OpenAI / Anthropic) | 100+ languages; strongest on the top few dozen, noticeably weaker on low-resource ones (e.g. Hausa, Quechua, Tigrinya) | Best: understands slang, sarcasm, P&W terms, formatting; detects the source language in the same call | None | **Chosen** |
-| Google Cloud Translation | ~130 languages, very consistent | Literal; weaker on tone and slang; no game-term awareness | New credential + SDK | Possible add-on for low-resource languages |
-| DeepL | Excellent quality, but only a few dozen languages | Good | New credential | Fails the "broad coverage" requirement |
-| Self-hosted NLLB-class model | ~200 languages | Literal | GPU hosting | Not realistic on a small Railway plan |
+Honest limitation: for low-resource languages (e.g. Hausa, Quechua, Tigrinya) a Flash-Lite model can produce fluent but subtly wrong text. Members see the detected source language so they can sanity-check.
 
-Quality knob without new code: `/translation-settings admin provider` routes **translation only** to a different provider than the bot's chat provider (e.g. Claude for translation while Gemini handles chat). If low-resource accuracy ever matters, add a dedicated engine inside `translate()` in `src/translation/translationService.js` — it is the only function every caller goes through.
+## 4. Cost
 
-Honest limitation: for low-resource languages an LLM can produce fluent but subtly wrong text. The translation reply shows the detected source language so members can sanity-check it, and a translator's note appears when the model flags ambiguity.
-
-## 4. Cost and usage (estimates)
-
-Using the rough rates already in `usageTracker.js` (verify against current provider pricing; Gemini's free tier is $0 within its limits):
-
-| Item | Typical size | Approx. cost per use |
-|---|---|---|
-| Translate Message (a normal chat message) | ~450 tokens in, ~200 out | Gemini Flash-Lite ≈ $0.0001 · GPT-4o-mini ≈ $0.0002 · Claude Sonnet ≈ $0.004 |
-| Translate Message (maximum: 4,000 characters) | ~2,000 in, up to 4,096 out | Gemini ≈ $0.002 · Claude ≈ $0.07 |
-| Multilingual answer | same calls as today; output ~1.5–3× for non-Latin scripts | small increase |
-| First use of a language (UI strings) | one call, ~1.5k in / ~1.5k out | once per language, ever |
-
-Hard ceilings (defaults): 20 translations / member / hour, 500 / server / day, 4,000 characters per request. Worst case at the defaults is about **$1/day on Gemini** and about **$33/day on Claude** if every one of the 500 daily translations were maximum length; realistic usage is a small fraction of that. Tune with `/translation-settings admin limits`. Everything shows up in `/ai costs` under purposes `translate` and `translate_ui`.
+$0 by design. The only budget is requests per day on the free tier; see `docs/FREE_TIER.md` for how it is protected (limits, cache, 90% stop, pause until reset).
 
 ## 5. Storage and privacy
 
@@ -72,17 +54,18 @@ Hard ceilings (defaults): 20 translations / member / hour, 500 / server / day, 4
 |---|---|---|
 | Two language codes per member (+ Discord ID) | `member_language_prefs` | Until the member runs `/translation-settings reset` (also included in `/backup export`) |
 | UNAI's own fixed wording, translated | `ui_translations` | Safe to wipe; regenerates. Contains no member content |
-| Original message / translation | **Nowhere.** Held in memory only while a prompt is open (max 2 minutes), then dropped | Never logged, never written to disk |
+| Original message / translation | Held in memory only: while a prompt is open (max 2 minutes), and in a small hashed, expiring cache (default 6 h, 300 entries, cleared on restart) | Never logged, never written to disk |
 | Usage | token counts in `api_usage` (existing) | No content |
 
 - Translations are ephemeral replies, with mentions disabled, so a translated `@everyone` can never ping anyone. UNAI never posts a translation to a channel.
 - A member can only translate what they can already see: the context menu works on visible messages; `/translate message` re-checks that the member has View Channel + Read Message History and gives the same answer for "doesn't exist" and "no access".
 - Translation respects `/ai blacklist`: messages in UNAI-blocked channels can't be translated unless an admin allows it, and lockdown stops translation too.
-- API keys stay in environment variables exactly as before; nothing new is stored in the database.
+- API keys stay in environment variables exactly as before; nothing new is stored in the database. Translation is limited to Gemini's free tier, where Google may use submitted content to improve its products (see `docs/FREE_TIER.md`).
 - Message text is sent to your AI provider to be translated. That is inherent to the feature; if a channel should never go to a third party, blacklist it.
 
 ## 6. Mobile and desktop behaviour
 
+- **Reaction:** react with 🌐 — translation arrives by DM (reactions can't get private channel replies); see `docs/FREE_TIER.md`.
 - **Desktop:** right-click a message → **Apps → Translate Message**.
 - **Mobile (iOS/Android):** long-press a message → **Apps → Translate Message**.
 - Both use Discord's native message context menu and ephemeral replies ("Only you can see this"). No buttons are added to channels.
@@ -101,12 +84,12 @@ Hard ceilings (defaults): 20 translations / member / hour, 500 / server / day, 4
 
 ## 8. Known limitations
 
-- In `tagged` trigger mode, a plain-ASCII non-English question with no saved language skips the classifier (a cost optimisation that already existed), so English FAQ keyword matching won't get the English rewrite. The answer is still written in the right language and vector search still works. Members with a saved non-English language, or text containing non-ASCII letters, do get the classifier.
+- In `tagged` trigger mode the classifier is skipped to save requests. It now runs anyway when an offline check (no AI call) says the question probably isn't English, so German/French/Spanish/Portuguese questions get the English rewrite for FAQ search. In the default `hybrid` mode the classifier always runs. FAQ entries can also carry multilingual keywords, which are matched accent-insensitively.
 - In auto mode, a very short or ambiguous message ("tax?") is answered in English.
 - Replies in a channel are public and in the asker's language by design; other members may not read it. They can use Translate Message on UNAI's reply.
 - Escalation posts to the government channel are unchanged (the original question, as written).
-- Per-member hourly counters are in memory and reset on restart; the server-wide daily counter is rebuilt from the database, so a restart can't reset the budget.
-- Verified with 37 automated checks using stubbed AI and a stand-in database. **Not yet run against live Discord or a real provider** (no network or dependencies in my build environment). Test on your server first: `/language`, Translate Message on a German message, a German question to UNAI.
+- All translation limits are stored in the database and survive restarts.
+- Verified with 64 automated checks using stubbed AI and a stand-in database. Live Discord and live Gemini testing is yours to run: `docs/LIVE_TEST_CHECKLIST.md` and `npm run test:live`.
 
 ## 9. Files
 

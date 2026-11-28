@@ -1,88 +1,85 @@
 // ============================================================
-// Translation usage limits (abuse + cost protection)
-//   - per member: N translations per rolling hour (in memory —
-//     resets on restart, same as the existing cooldowns)
-//   - whole server: N translations per UTC day. Seeded from the
-//     api_usage table on first use each day so a restart can't be
-//     used to reset the budget.
-//   - one translation in flight per member at a time
-//   - hard cap on characters per request
-// Only the *count* of requests is tracked. No message text,
-// ever. Usage is only counted when a translation is attempted.
+// Translation usage limits (cost + fairness protection)
+// All counters live in SQLite (translation_events: member ID + timestamp only,
+// never text), so NOTHING resets when the bot restarts:
+//   - per member: N per rolling hour and M per rolling 24 hours
+//   - whole server: P per Pacific-time day (when Gemini's free quota resets)
+//   - whole server: R per minute (free tiers cap requests/minute)
+//   - the free-tier guard (freeQuota): quota pause + 90% budget stop
+//   - one translation in flight per member
+// A slot is reserved BEFORE the AI call and handed back (refund) if the call
+// fails on our side, so errors never cost a member their allowance.
 // ============================================================
 const db = require('../config/db');
-const configManager = require('../config/configManager');
+const config = require('../config/configManager');
+const freeQuota = require('./freeQuota');
 
-const HOUR_MS = 60 * 60 * 1000;
-const perUser = new Map();   // userId -> [timestamps]
-const inFlight = new Set();  // userIds
-let day = null;
-let dayCount = 0;
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
+const inFlight = new Map(); // userId -> event row id
 
-function utcDay() {
-  return new Date().toISOString().slice(0, 10);
-}
-
-function globalCountToday() {
-  const today = utcDay();
-  if (day !== today) {
-    day = today;
-    // Seed from what's already been logged today (covers restarts).
-    dayCount = db.prepare("SELECT COUNT(*) AS c FROM api_usage WHERE purpose = 'translate' AND timestamp >= date('now')").get().c;
-  }
-  return dayCount;
-}
-
-function recent(userId) {
-  const now = Date.now();
-  const list = (perUser.get(userId) || []).filter(t => now - t < HOUR_MS);
-  perUser.set(userId, list);
-  return list;
-}
+const num = (key, fallback) => Math.max(1, config.getNumber(key) || fallback);
+const countSince = (userId, since) =>
+  db.prepare('SELECT COUNT(*) AS c FROM translation_events WHERE discord_id = ? AND ts >= ?').get(userId, since).c;
+const oldestSince = (userId, since) =>
+  db.prepare('SELECT MIN(ts) AS t FROM translation_events WHERE discord_id = ? AND ts >= ?').get(userId, since).t;
 
 /**
- * Checks limits and, if allowed, reserves a slot (counts it and marks the
- * member as in flight). Call release() when the attempt ends.
- * @returns {{ok: true} | {ok: false, reason: 'busy'|'user'|'global', limit?: number, minutes?: number}}
+ * @returns {{ok: true} | {ok: false, reason: 'busy'|'paused'|'budget'|'user_hour'|'user_day'|'rpm'|'global', ...}}
  */
 function reserve(userId) {
   if (inFlight.has(userId)) return { ok: false, reason: 'busy' };
 
-  const userLimit = Math.max(1, configManager.getNumber('translation_user_hourly_limit') || 20);
-  const list = recent(userId);
-  if (list.length >= userLimit) {
-    const minutes = Math.max(1, Math.ceil((list[0] + HOUR_MS - Date.now()) / 60000));
-    return { ok: false, reason: 'user', limit: userLimit, minutes };
+  const free = freeQuota.availability();
+  if (!free.ok) return { ok: false, reason: free.reason, until: free.until };
+
+  const now = Date.now();
+  db.prepare('DELETE FROM translation_events WHERE ts < ?').run(now - 2 * DAY); // housekeeping
+
+  const hourLimit = num('translation_user_hourly_limit', 4);
+  if (countSince(userId, now - HOUR) >= hourLimit) {
+    const oldest = oldestSince(userId, now - HOUR);
+    return { ok: false, reason: 'user_hour', limit: hourLimit, minutes: Math.max(1, Math.ceil((oldest + HOUR - now) / 60000)) };
+  }
+  const dayLimit = num('translation_user_daily_limit', 10);
+  if (countSince(userId, now - DAY) >= dayLimit) {
+    const oldest = oldestSince(userId, now - DAY);
+    return { ok: false, reason: 'user_day', limit: dayLimit, hours: Math.max(1, Math.ceil((oldest + DAY - now) / HOUR)) };
   }
 
-  const globalLimit = Math.max(1, configManager.getNumber('translation_global_daily_limit') || 500);
-  if (globalCountToday() >= globalLimit) return { ok: false, reason: 'global' };
+  const rpmLimit = num('translation_rpm_limit', 4);
+  const lastMinute = db.prepare('SELECT COUNT(*) AS c, MIN(ts) AS t FROM translation_events WHERE ts >= ?').get(now - 60 * 1000);
+  if (lastMinute.c >= rpmLimit) {
+    return { ok: false, reason: 'rpm', seconds: Math.max(5, Math.ceil((lastMinute.t + 60 * 1000 - now) / 1000)) };
+  }
 
-  list.push(Date.now());
-  dayCount++;
-  inFlight.add(userId);
+  const globalLimit = num('translation_global_daily_limit', 150);
+  const today = db.prepare('SELECT COUNT(*) AS c FROM translation_events WHERE ts >= ?').get(freeQuota.pacificDayStart()).c;
+  if (today >= globalLimit) return { ok: false, reason: 'global', until: freeQuota.nextReset() };
+
+  const id = db.prepare('INSERT INTO translation_events (discord_id, ts) VALUES (?, ?)').run(userId, now).lastInsertRowid;
+  inFlight.set(userId, id);
   return { ok: true };
 }
 
-/** Ends an attempt. Pass refund=true if it failed on our side so the member isn't charged for it. */
+/** Ends an attempt. refund=true removes the usage row so a failure on our side is free for the member. */
 function release(userId, { refund = false } = {}) {
+  const id = inFlight.get(userId);
   inFlight.delete(userId);
-  if (refund) {
-    const list = perUser.get(userId);
-    if (list && list.length) list.pop();
-    if (dayCount > 0) dayCount--;
-  }
+  if (refund && id) db.prepare('DELETE FROM translation_events WHERE id = ?').run(id);
 }
 
+/** Whether a member currently has a translation running (used to ignore reaction spam). */
+function isBusy(userId) { return inFlight.has(userId); }
+
 function status(userId) {
-  const userLimit = Math.max(1, configManager.getNumber('translation_user_hourly_limit') || 20);
-  const globalLimit = Math.max(1, configManager.getNumber('translation_global_daily_limit') || 500);
+  const now = Date.now();
   return {
-    userUsed: recent(userId).length,
-    userLimit,
-    globalUsed: globalCountToday(),
-    globalLimit
+    userHour: countSince(userId, now - HOUR), userHourLimit: num('translation_user_hourly_limit', 4),
+    userDay: countSince(userId, now - DAY), userDayLimit: num('translation_user_daily_limit', 10),
+    serverToday: db.prepare('SELECT COUNT(*) AS c FROM translation_events WHERE ts >= ?').get(freeQuota.pacificDayStart()).c,
+    serverLimit: num('translation_global_daily_limit', 150)
   };
 }
 
-module.exports = { reserve, release, status };
+module.exports = { reserve, release, isBusy, status };

@@ -131,6 +131,9 @@ function parseIdList(input) {
 // Arabic/Cyrillic/CJK entirely), so non-English FAQ entries could never match.
 const WORD_SPLIT = /[^\p{L}\p{N}]+/u;
 
+// Accent/case-insensitive: "Steuer", "impôt"/"impot", "Größe"/"Grosse" all match across spellings.
+const fold = s => String(s).toLowerCase().replace(/ß/g, 'ss').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
 /**
  * Very lightweight relevance match: shared keyword/word overlap.
  * @param {string|string[]} query - one query, or several (e.g. the member's
@@ -140,10 +143,10 @@ const WORD_SPLIT = /[^\p{L}\p{N}]+/u;
 function findRelevant(query, limit = 3) {
   const all = listFaq();
   const queries = (Array.isArray(query) ? query : [query]).filter(q => typeof q === 'string' && q.trim());
-  const queryWordSets = queries.map(q => new Set(q.toLowerCase().split(WORD_SPLIT).filter(Boolean)));
+  const queryWordSets = queries.map(q => new Set(fold(q).split(WORD_SPLIT).filter(Boolean)));
 
   const scored = all.map(f => {
-    const bag = `${f.question} ${f.keywords || ''}`.toLowerCase();
+    const bag = fold(`${f.question} ${f.keywords || ''}`);
     const words = new Set(bag.split(WORD_SPLIT).filter(Boolean));
     let overlap = 0;
     for (const set of queryWordSets) {

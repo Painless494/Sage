@@ -23,6 +23,7 @@ const questionSplitter = require('./questionSplitter');
 const languages = require('../i18n/languages');
 const languagePrefs = require('../i18n/languagePrefs');
 const i18n = require('../i18n/i18n');
+const { guessNonEnglish } = require('../i18n/languageGuess');
 
 /**
  * Multilingual context for one member. When multilingual_enabled is off this
@@ -37,15 +38,18 @@ function languageContextFor(userId) {
 }
 
 /**
- * Cheap guess at whether the classifier must run so it can supply an English
- * search rewrite: the member chose a non-English language, or the text has
- * non-ASCII letters. (Plain-ASCII non-English text still gets answered in the
- * right language either way; this only affects keyword FAQ matching.)
+ * Cheap, offline guess at whether the classifier must run so it can supply an
+ * English search rewrite: the member chose a non-English language, the text has
+ * non-ASCII letters, or an offline stop-word check says it's probably not English.
+ * No AI call is involved in the guess. In the default hybrid mode the classifier
+ * runs anyway; this only matters in tagged mode, where it adds one call for
+ * non-English questions.
  */
 function mayNeedEnglishRewrite(text, lang) {
   if (!lang.enabled) return false;
   if (lang.fixed && lang.fixed !== 'en') return true;
-  return /[^\u0000-\u007F]/.test(text.replace(/<[^>]+>/g, ''));
+  if (/[^\u0000-\u007F]/.test(text.replace(/<[^>]+>/g, ''))) return true;
+  return guessNonEnglish(text) !== null; // plain-ASCII German/French/Spanish/Portuguese… caught by stop-word hits
 }
 
 /** Language code to localize UNAI's fixed wording in: the member's choice, else what the answer was written in. */

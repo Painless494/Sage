@@ -24,14 +24,20 @@ const DEFAULTS = {
   process_document_images: 'true',
   active_conversation_minutes: '7',
 
-  // --- Multilingual support & translation ---
+  // --- Multilingual support & translation (free-tier profile) ---
   multilingual_enabled: 'true',            // master switch for answering in members' languages
-  translation_enabled: 'true',             // master switch for Translate Message and /translate
-  translation_provider: 'default',         // default (= ai_provider) | gemini | openai | anthropic
-  translation_max_chars: '4000',           // longest text translated in one request
-  translation_user_hourly_limit: '20',     // per member, rolling hour
-  translation_global_daily_limit: '500',   // whole server, per UTC day
-  translation_in_blocked_channels: 'false' // allow translating messages from UNAI-blocked channels
+  translation_enabled: 'true',             // master switch for Translate Message, 🌐 reactions and /translate
+  translation_reactions_enabled: 'true',   // 🌐 reaction trigger (delivers by DM)
+  translation_model: '',                   // blank = same Gemini model as chat; else a Gemini *flash-lite* model id (own free quota)
+  translation_max_chars: '1500',           // longest text translated in one request
+  translation_user_hourly_limit: '4',      // per member, rolling hour
+  translation_user_daily_limit: '10',      // per member, rolling 24 hours
+  translation_rpm_limit: '4',              // whole server, per minute (free tiers allow ~10/min shared with chat)
+  translation_global_daily_limit: '150',   // whole server, per Pacific-time day (when the free quota resets)
+  free_tier_daily_requests: '500',         // YOUR model's free requests/day — copy from Google AI Studio's rate-limit page
+  translation_cache_minutes: '360',        // in-memory only; 0 disables the cache
+  translation_in_blocked_channels: 'false',// allow translating messages from UNAI-blocked channels
+  free_profile_v1: 'false'                 // internal: one-time migration to the free-tier limits above
 };
 
 const getStmt = db.prepare('SELECT value FROM config WHERE key = ?');

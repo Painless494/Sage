@@ -23,6 +23,8 @@ const translateCommand = require('./commands/translateCommand');
 const translateMessageCommand = require('./commands/translateMessageCommand');
 const translationSettingsCommand = require('./commands/translationSettingsCommand');
 const botCapabilities = require('./engine/botCapabilities');
+const reactionTranslate = require('./translation/reactionTranslate');
+const freeQuota = require('./translation/freeQuota');
 const { paginateLines } = require('./help/textPaginator');
 const { registerCommands } = require('./registerCommands');
 
@@ -31,9 +33,11 @@ const client = new Client({
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.MessageContent,
-    GatewayIntentBits.GuildMembers
+    GatewayIntentBits.GuildMembers,
+    GatewayIntentBits.GuildMessageReactions // 🌐 reaction translation (not a privileged intent)
   ],
-  partials: [Partials.Channel]
+  // Message/Reaction/User partials let reactions on older, uncached messages still reach us.
+  partials: [Partials.Channel, Partials.Message, Partials.Reaction, Partials.User]
 });
 
 client.commands = new Collection();
@@ -49,6 +53,12 @@ botCapabilities.setCommands(client.commands);
 client.once(Events.ClientReady, async c => {
   console.log(`[UNAI] Logged in as ${c.user.tag}`);
   console.log(`[UNAI] Serving ${c.guilds.cache.size} guild(s).`);
+
+  // Free-tier guardrails: lower the translation limits once on installs that predate them,
+  // and say plainly what the AI configuration is.
+  if (freeQuota.applyFreeProfileOnce()) console.log('[UNAI] Translation limits set to the free-tier profile (see /translation-settings admin status).');
+  if (!process.env.GEMINI_API_KEY) console.error('[UNAI] GEMINI_API_KEY is not set: AI answers and translation are unavailable.');
+  console.log(`[UNAI] AI mode: ${require('./ai/providerManager').isFreeOnly() ? 'FREE-ONLY (Gemini free tier; paid providers blocked)' : 'FREE_ONLY_MODE=false (other providers allowed)'}`);
 
   // Auto-register slash/context commands so `npm run deploy-commands` is no
   // longer needed. Skipped when nothing changed; a failure never stops the bot.
@@ -136,6 +146,11 @@ client.on(Events.InteractionCreate, async interaction => {
       await interaction.reply(payload).catch(() => {});
     }
   }
+});
+
+// 🌐 reaction on any message -> private translation by DM (see reactionTranslate.js)
+client.on(Events.MessageReactionAdd, (reaction, user) => {
+  reactionTranslate.handleReactionAdd(reaction, user).catch(err => console.error('[UNAI] Reaction handler error:', err.message));
 });
 
 client.on(Events.MessageCreate, async message => {

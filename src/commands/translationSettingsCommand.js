@@ -2,13 +2,15 @@
 // /translation-settings
 //   view   — your two language settings + how much translation you have left
 //   reset  — delete your saved language preferences
-//   admin  — (High Government+) switches and limits:
-//            status, toggle, responses, limits, provider, blocked-channels
+//   admin  — (High Government+) switches, limits and the free-quota meter:
+//            status, toggle, reactions, responses, limits, quota, model, resume, blocked-channels
 // ============================================================
 const { SlashCommandBuilder } = require('discord.js');
 const configManager = require('../config/configManager');
 const permissionEngine = require('../permissions/permissionEngine');
 const ai = require('../ai/providerManager');
+const freeQuota = require('../translation/freeQuota');
+const { isFreeTranslationModel } = require('../ai/geminiModels');
 const languages = require('../i18n/languages');
 const languagePrefs = require('../i18n/languagePrefs');
 const limits = require('../translation/limits');
@@ -24,20 +26,23 @@ const data = new SlashCommandBuilder()
   .addSubcommand(sc => sc.setName('reset').setDescription('Delete your saved language preferences'))
   .addSubcommandGroup(g => g.setName('admin').setDescription('Server-wide translation controls (High Government and above)')
     .addSubcommand(sc => sc.setName('status').setDescription('Show server-wide translation settings and today\'s usage'))
-    .addSubcommand(sc => sc.setName('toggle').setDescription('Turn Translate Message and /translate on or off')
+    .addSubcommand(sc => sc.setName('toggle').setDescription('Turn all translation (Apps menu, 🌐, /translate) on or off')
       .addBooleanOption(o => o.setName('enabled').setDescription('Enabled?').setRequired(true)))
     .addSubcommand(sc => sc.setName('responses').setDescription('Turn multilingual UNAI answers on or off')
       .addBooleanOption(o => o.setName('enabled').setDescription('Answer in members\' languages?').setRequired(true)))
+    .addSubcommand(sc => sc.setName('reactions').setDescription('Turn the 🌐 reaction trigger on or off')
+      .addBooleanOption(o => o.setName('enabled').setDescription('Enabled?').setRequired(true)))
     .addSubcommand(sc => sc.setName('limits').setDescription('Set translation usage limits')
-      .addIntegerOption(o => o.setName('per_user_hour').setDescription('Translations per member per hour').setRequired(false).setMinValue(1).setMaxValue(500))
-      .addIntegerOption(o => o.setName('per_server_day').setDescription('Translations for the whole server per day').setRequired(false).setMinValue(1).setMaxValue(100000))
-      .addIntegerOption(o => o.setName('max_chars').setDescription('Longest text translated at once').setRequired(false).setMinValue(200).setMaxValue(12000)))
-    .addSubcommand(sc => sc.setName('provider').setDescription('Choose which AI provider performs translations')
-      .addStringOption(o => o.setName('value').setDescription('Provider').setRequired(true)
-        .addChoices(
-          { name: 'Same as the bot\'s AI provider (default)', value: 'default' },
-          { name: 'Google Gemini', value: 'gemini' }, { name: 'OpenAI', value: 'openai' }, { name: 'Anthropic', value: 'anthropic' }
-        )))
+      .addIntegerOption(o => o.setName('per_user_hour').setDescription('Translations per member per hour').setRequired(false).setMinValue(1).setMaxValue(100))
+      .addIntegerOption(o => o.setName('per_user_day').setDescription('Translations per member per 24 hours').setRequired(false).setMinValue(1).setMaxValue(500))
+      .addIntegerOption(o => o.setName('per_server_day').setDescription('Translations for the whole server per day').setRequired(false).setMinValue(1).setMaxValue(5000))
+      .addIntegerOption(o => o.setName('per_minute').setDescription('Server-wide translations per minute').setRequired(false).setMinValue(1).setMaxValue(60))
+      .addIntegerOption(o => o.setName('max_chars').setDescription('Longest text translated at once').setRequired(false).setMinValue(200).setMaxValue(4000)))
+    .addSubcommand(sc => sc.setName('quota').setDescription('Tell UNAI your Gemini free requests/day (from Google AI Studio)')
+      .addIntegerOption(o => o.setName('free_requests_per_day').setDescription('Your model\'s free requests per day').setRequired(true).setMinValue(10).setMaxValue(100000)))
+    .addSubcommand(sc => sc.setName('model').setDescription('Use a separate Gemini Flash-Lite model for translation (its own free quota)')
+      .addStringOption(o => o.setName('name').setDescription('Model id, e.g. gemini-3.1-flash-lite — or "default" to share the chat model').setRequired(true)))
+    .addSubcommand(sc => sc.setName('resume').setDescription('Clear a quota pause now (only helps if the quota really has reset)'))
     .addSubcommand(sc => sc.setName('blocked-channels').setDescription('Allow translating messages in channels blocked with /ai blacklist?')
       .addBooleanOption(o => o.setName('allowed').setDescription('Allow?').setRequired(true))));
 
@@ -59,9 +64,9 @@ async function viewSettings(interaction) {
     '**Your language settings**',
     `**UNAI answers you in:** ${describe(prefs.response, '*Auto-detect — I match the language you write in*')}`,
     `**Messages translate into:** ${translationLine}`,
-    `**Translations used this hour:** ${s.userUsed} of ${s.userLimit}`,
+    `**Translations used:** ${s.userHour} of ${s.userHourLimit} this hour · ${s.userDay} of ${s.userDayLimit} in the last 24 hours`,
     '',
-    'Change either with `/language`. Translate any message with long-press / right-click → **Apps → Translate Message**; only you see the result.',
+    'Change either with `/language`. Translate a message with long-press / right-click → **Apps → Translate Message** (private, only you see it) or react to it with 🌐 (delivered by DM).',
     '*UNAI stores just your two language choices — never message text or translations.*'
   ];
   return interaction.editReply({ content: lines.join('\n') });
@@ -77,18 +82,24 @@ async function resetSettings(interaction) {
 }
 
 async function adminStatus(interaction) {
-  const s = limits.status(interaction.user.id);
-  const provider = configManager.get('translation_provider');
+  const q = freeQuota.snapshot();
+  const on = k => (configManager.getBool(k) ? 'on' : 'off');
+  const l = limits.status(interaction.user.id);
+  const meter = (used, total) => `${used} / ${total} (${Math.min(100, Math.round((used / total) * 100))}%)`;
+  const chatProvider = configManager.get('ai_provider');
+
   const lines = [
-    '**Translation — server settings**',
-    `**Translate Message & /translate:** ${configManager.getBool('translation_enabled') ? 'on' : 'off'}`,
-    `**Multilingual UNAI answers:** ${configManager.getBool('multilingual_enabled') ? 'on' : 'off'}`,
-    `**Translation provider:** ${provider === 'default' ? `same as bot (${ai.currentProviderName()})` : provider}`,
-    `**Limits:** ${s.userLimit}/member/hour · ${s.globalLimit}/server/day · ${configManager.get('translation_max_chars')} characters per request`,
-    `**Used today (server):** ${s.globalUsed} of ${s.globalLimit}`,
-    `**Translating in blocked channels:** ${configManager.getBool('translation_in_blocked_channels') ? 'allowed' : 'not allowed'}`,
-    '*See `/ai costs` for token usage and estimated spend (purposes: translate, translate_ui).*'
+    '**Translation — free-tier status**',
+    `**Translation:** ${on('translation_enabled')} · **🌐 reactions:** ${on('translation_reactions_enabled')} · **Multilingual answers:** ${on('multilingual_enabled')}`,
+    `**AI:** Gemini only (${ai.isFreeOnly() ? 'free-only mode ON' : '⚠️ FREE_ONLY_MODE is off'}) · translation model: \`${q.model}\` ${q.sharesQuota ? '(shares its free quota with chat)' : '(own free quota)'}`,
+    `**Free quota used today (${q.sharesQuota ? 'chat + translation' : 'translation'}):** ${meter(q.bucketUsed, q.freeBudget)} — translation pauses at ${q.stopAt}`,
+    `**Translations today (server):** ${meter(q.serverToday, l.serverLimit)} · **cache hits:** ${q.cacheHits} · **blocked by limits:** ${q.limitBlocks} · **blocked by quota:** ${q.quotaBlocks} · **failures:** ${q.failures}`,
+    `**Limits:** ${l.userHourLimit}/member/hour · ${l.userDayLimit}/member/day · ${configManager.get('translation_rpm_limit')}/minute · ${configManager.get('translation_max_chars')} characters per request · cache ${configManager.get('translation_cache_minutes')} min (memory only)`,
+    q.pausedUntil ? `⏸️ **Paused — free quota reached.** Resumes ${flow.when(q.pausedUntil)}.` : `The free quota resets ${flow.when(q.resetsAt)} (midnight Pacific).`,
+    `**Blocked channels:** translation ${configManager.getBool('translation_in_blocked_channels') ? 'allowed' : 'not allowed'}`
   ];
+  if (chatProvider !== 'gemini') lines.push(`⚠️ /ai provider is set to ${chatProvider}; ${ai.isFreeOnly() ? 'free-only mode is routing everything to Gemini anyway.' : 'that provider may charge.'}`);
+  lines.push('*Counts are UNAI\'s own tally. Google\'s AI Studio rate-limit page is the source of truth for your real quota.*');
   return interaction.editReply({ content: lines.join('\n') });
 }
 
@@ -124,26 +135,45 @@ async function execute(interaction) {
       });
     }
 
+    if (sub === 'reactions') {
+      const on = interaction.options.getBoolean('enabled');
+      configManager.set('translation_reactions_enabled', on);
+      return interaction.editReply({ content: `The 🌐 reaction trigger is now **${on ? 'on' : 'off'}**.` });
+    }
+
     if (sub === 'limits') {
-      const perUser = interaction.options.getInteger('per_user_hour');
-      const perServer = interaction.options.getInteger('per_server_day');
-      const maxChars = interaction.options.getInteger('max_chars');
-      if (perUser === null && perServer === null && maxChars === null) {
-        return interaction.editReply({ content: 'Give at least one of `per_user_hour`, `per_server_day`, `max_chars`.' });
+      const map = [['per_user_hour', 'translation_user_hourly_limit'], ['per_user_day', 'translation_user_daily_limit'],
+        ['per_server_day', 'translation_global_daily_limit'], ['per_minute', 'translation_rpm_limit'], ['max_chars', 'translation_max_chars']];
+      let changed = 0;
+      for (const [opt, key] of map) {
+        const v = interaction.options.getInteger(opt);
+        if (v !== null) { configManager.set(key, v); changed++; }
       }
-      if (perUser !== null) configManager.set('translation_user_hourly_limit', perUser);
-      if (perServer !== null) configManager.set('translation_global_daily_limit', perServer);
-      if (maxChars !== null) configManager.set('translation_max_chars', maxChars);
+      if (!changed) return interaction.editReply({ content: 'Give at least one limit to change.' });
       return adminStatus(interaction);
     }
 
-    if (sub === 'provider') {
-      const value = interaction.options.getString('value');
-      if (value !== 'default' && !ai.isProviderConfigured(value)) {
-        return interaction.editReply({ content: `The API key for **${value}** isn't set on the server, so I didn't switch. Add it to the environment first.` });
+    if (sub === 'quota') {
+      configManager.set('free_tier_daily_requests', interaction.options.getInteger('free_requests_per_day'));
+      return adminStatus(interaction);
+    }
+
+    if (sub === 'model') {
+      const name = interaction.options.getString('name').trim();
+      if (name.toLowerCase() === 'default') {
+        configManager.set('translation_model', '');
+        return interaction.editReply({ content: 'Translation will use the same Gemini model as chat.' });
       }
-      configManager.set('translation_provider', value);
-      return interaction.editReply({ content: `Translations will use **${value === 'default' ? `the bot's AI provider (${ai.currentProviderName()})` : value}**.` });
+      if (!isFreeTranslationModel(name)) {
+        return interaction.editReply({ content: 'Only Gemini **Flash-Lite** models are allowed for translation (the free, high-volume tier). Run `npm run list-gemini-models` to see which ones your key can use.' });
+      }
+      configManager.set('translation_model', name);
+      return interaction.editReply({ content: `Translation will use \`${name}\`. If your key has no free quota for it, translation will pause itself — switch back with \`default\`.` });
+    }
+
+    if (sub === 'resume') {
+      freeQuota.clearPauses();
+      return interaction.editReply({ content: 'Quota pause cleared. If the free quota hasn\'t actually reset, translation will pause itself again on the next attempt.' });
     }
 
     if (sub === 'blocked-channels') {

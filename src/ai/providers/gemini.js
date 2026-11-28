@@ -26,8 +26,7 @@ const client = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 // Google's designated high-volume/low-cost tier rather than their newest
 // showcase model. Override with GEMINI_MODEL in .env if you want a
 // specific pinned version instead of always-latest.
-const CHAT_MODEL = process.env.GEMINI_MODEL || 'gemini-flash-lite-latest';
-const EMBED_MODEL = process.env.GEMINI_EMBEDDING_MODEL || 'gemini-embedding-001';
+const { CHAT_MODEL, EMBED_MODEL, isFreeTranslationModel } = require('../geminiModels');
 
 function extractRetryDelaySeconds(err) {
   const match = /retry in ([\d.]+)s/i.exec(err?.message || '');
@@ -79,6 +78,31 @@ async function withRetry(fn, attempt = 1) {
 }
 
 /**
+ * Builds the error thrown when the free quota is hit. It is tagged (isQuota,
+ * quotaKind, model) so freeQuota can pause the affected features until the
+ * quota resets. Deliberately contains NO advice to enable billing or switch to
+ * another provider: this bot is meant to stay on the free tier, and it resumes
+ * by itself when the quota resets.
+ */
+function quotaError(err, model, what) {
+  const raw = err?.message || '';
+  let kind = classifyQuotaError(err);
+  if (/limit:\s*0\b/i.test(raw)) kind = 'zero';
+  else if (kind === 'unknown') kind = 'per_minute';
+
+  const msg = kind === 'daily'
+    ? `Gemini's free DAILY ${what} quota is used up for ${model}. It resets at midnight Pacific Time and the bot resumes automatically.`
+    : kind === 'zero'
+      ? `Gemini's free tier gives ${model} a quota of zero for this key, so it can't be used. Pick a Flash-Lite model that has a free quota (npm run list-gemini-models).`
+      : `Gemini's free per-minute ${what} limit was hit for ${model}. It clears within about a minute.`;
+  const e = new Error(msg);
+  e.isQuota = true;
+  e.quotaKind = kind;
+  e.model = model;
+  return e;
+}
+
+/**
  * @param {Array<{role:string, content:string}>} messages - first "system" message is split out
  * @param {{json?: boolean}} opts
  */
@@ -96,32 +120,21 @@ async function chat(messages, opts = {}) {
   if (opts.json) config.responseMimeType = 'application/json';
   if (opts.maxTokens) config.maxOutputTokens = opts.maxTokens;
 
+  // opts.model is honoured only for Flash-Lite models (see geminiModels.js).
+  const model = isFreeTranslationModel(opts.model) ? opts.model.trim() : CHAT_MODEL;
+
   let response;
   try {
-    response = await withRetry(() => client.models.generateContent({ model: CHAT_MODEL, contents, config }));
+    response = await withRetry(() => client.models.generateContent({ model, contents, config }));
   } catch (err) {
     if (err?.status === 404 || /no longer available|not found/i.test(err?.message || '')) {
       throw new Error(
-        `Gemini model "${CHAT_MODEL}" is unavailable for this API key (${err.message}). ` +
-        `Try setting GEMINI_MODEL=gemini-flash-lite-latest in .env (the auto-updating alias), ` +
+        `Gemini model "${model}" is unavailable for this API key (${err.message}). ` +
+        `Try GEMINI_MODEL=gemini-flash-lite-latest in .env (the auto-updating alias), ` +
         `or run "npm run list-gemini-models" to see exactly which models your key can access.`
       );
     }
-    if (err?.status === 429) {
-      if (classifyQuotaError(err) === 'daily') {
-        throw new Error(
-          `Gemini's free-tier DAILY quota is used up for this model (${err.message}). ` +
-          `This resets at midnight Pacific Time — it's not a short-lived limit, so retrying now (or in a minute) won't help no matter how many times you try today. ` +
-          `Options: wait for the reset, enable billing on the same Google AI Studio project for much higher limits, ` +
-          `or run "/ai provider openai" (or anthropic) to switch providers if you have another key configured.`
-        );
-      }
-      throw new Error(
-        `Gemini free-tier quota exceeded even after retrying (${err.message}). ` +
-        `This looks like a short-lived per-minute limit, not the daily cap — waiting a bit and trying again should work. ` +
-        `If it keeps happening, enable billing on the same Google AI Studio project for higher limits.`
-      );
-    }
+    if (err?.status === 429) throw quotaError(err, model, 'chat');
     throw err;
   }
 
@@ -171,21 +184,7 @@ async function embedBatch(texts) {
     try {
       response = await withRetry(() => client.models.embedContent({ model: EMBED_MODEL, contents: batch }));
     } catch (err) {
-      if (err?.status === 429) {
-        if (classifyQuotaError(err) === 'daily') {
-          throw new Error(
-            `Gemini's free-tier DAILY embedding quota is used up (${err.message}). ` +
-            `This resets at midnight Pacific Time — retrying now, or in a minute, or even later today won't help; it's not a short-lived limit. ` +
-            `Options: wait for the reset, enable billing on the same Google AI Studio project for much higher limits, ` +
-            `or run "/ai provider openai" if you have an OpenAI key configured, which uses a separate embedding quota entirely.`
-          );
-        }
-        throw new Error(
-          `Gemini embedding quota exceeded even after retrying (${err.message}). ` +
-          `This looks like a short-lived per-minute limit, not the daily cap — waiting a bit and retrying (e.g. /knowledge reindex) should work. ` +
-          `If it keeps happening, enable billing on the same Google AI Studio project for higher limits.`
-        );
-      }
+      if (err?.status === 429) throw quotaError(err, EMBED_MODEL, 'embedding');
       throw err;
     }
 
@@ -258,4 +257,4 @@ async function describeImage(base64Data, mimeType, prompt) {
   return text;
 }
 
-module.exports = { chat, embed, embedBatch, describeImage, name: 'gemini' };
+module.exports = { chat, embed, embedBatch, describeImage, name: 'gemini', chatModel: CHAT_MODEL };

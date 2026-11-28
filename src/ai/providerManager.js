@@ -9,14 +9,28 @@ const configManager = require('../config/configManager');
 const openai = require('./providers/openai');
 const anthropic = require('./providers/anthropic');
 const gemini = require('./providers/gemini');
+const freeQuota = require('../translation/freeQuota');
 
 const PROVIDERS = { openai, anthropic, gemini };
 
+// FREE_ONLY_MODE (default ON; set FREE_ONLY_MODE=false to opt out): every AI call
+// goes to Gemini, whatever /ai provider says. A stored "openai"/"anthropic" setting
+// can therefore never produce a bill, and there is no fallback that could switch to
+// a paid provider when the free quota runs out — the call just fails and the
+// feature pauses until the quota resets.
+const freeOnly = () => process.env.FREE_ONLY_MODE !== 'false';
+let warnedFreeOnly = false;
+
 function currentProvider(override) {
-  // `override` lets one feature (e.g. translation) use a different provider
-  // than the rest of the bot without touching the global /ai provider setting.
-  const name = (override && override !== 'default' && PROVIDERS[override]) ? override : (configManager.get('ai_provider') || 'gemini');
-  return PROVIDERS[name] || gemini;
+  const requested = (override && override !== 'default' && PROVIDERS[override]) ? override : (configManager.get('ai_provider') || 'gemini');
+  if (freeOnly() && requested !== 'gemini') {
+    if (!warnedFreeOnly) {
+      console.warn(`[UNAI] FREE_ONLY_MODE is on: "${requested}" was requested but all AI calls use Gemini's free tier. Set FREE_ONLY_MODE=false to allow other providers.`);
+      warnedFreeOnly = true;
+    }
+    return gemini;
+  }
+  return PROVIDERS[requested] || gemini;
 }
 
 const KEY_ENV = { gemini: 'GEMINI_API_KEY', openai: 'OPENAI_API_KEY', anthropic: 'ANTHROPIC_API_KEY' };
@@ -38,6 +52,7 @@ async function chat(messages, opts = {}) {
     return await provider.chat(messages, opts);
   } catch (err) {
     console.error(`[AI Provider Error] ${provider.name}:`, err.message);
+    freeQuota.noteError(err);
     throw err;
   }
 }
@@ -50,6 +65,9 @@ async function chat(messages, opts = {}) {
 // knowledge base keeps working even while chat runs on Claude.
 async function embed(text) {
   const provider = currentProvider();
+  try { return await embedWith(provider, text); } catch (err) { freeQuota.noteError(err); throw err; }
+}
+async function embedWith(provider, text) {
   if (provider.name === 'anthropic') {
     if (process.env.GEMINI_API_KEY) return gemini.embed(text);
     if (process.env.OPENAI_API_KEY) return openai.embed(text);
@@ -69,6 +87,9 @@ async function embed(text) {
  */
 async function embedBatch(texts) {
   const provider = currentProvider();
+  try { return await embedBatchWith(provider, texts); } catch (err) { freeQuota.noteError(err); throw err; }
+}
+async function embedBatchWith(provider, texts) {
   if (provider.name === 'anthropic') {
     if (process.env.GEMINI_API_KEY) return gemini.embedBatch(texts);
     if (process.env.OPENAI_API_KEY) return openai.embedBatch(texts);
@@ -101,5 +122,6 @@ module.exports = {
   chat, embed, embedBatch, describeImage,
   currentProviderName: (override) => currentProvider(override).name,
   isProviderConfigured,
+  isFreeOnly: freeOnly,
   PROVIDERS: Object.keys(PROVIDERS)
 };

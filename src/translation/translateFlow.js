@@ -12,6 +12,9 @@ const i18n = require('../i18n/i18n');
 const languages = require('../i18n/languages');
 const limits = require('./limits');
 const service = require('./translationService');
+const cache = require('./cache');
+const freeQuota = require('./freeQuota');
+const freeAi = require('./freeAi');
 const { paginateLines } = require('../help/textPaginator');
 
 const EPHEMERAL = MessageFlags.Ephemeral;
@@ -31,51 +34,101 @@ function blockedReason({ channel } = {}) {
   return null;
 }
 
+const when = ms => `<t:${freeQuota.unix(ms)}:R>`;
+
 /**
- * Runs one translation and delivers it privately.
- * @param {object} responder - an acknowledged interaction (has editReply/followUp)
- * @param {{rawText: string, targetCode: string, userId: string, uiLang: string}} args
+ * The one place every translation goes through — Apps → Translate Message, the 🌐
+ * reaction, /translate text and /translate message all share it, and therefore
+ * share the same limits, free-quota guard and cache.
+ *
+ *   cache hit ─► deliver (no quota used)
+ *   same text already being translated ─► wait for it (no extra call)
+ *   otherwise ─► reserve a slot (limits + free-quota guard) ─► AI call ─► cache ─► deliver
+ *
+ * @param {object} responder - something with editReply()/followUp(); every message
+ *   goes to the requesting member only (an ephemeral interaction or a DM).
+ * @param {{rawText: string, targetCode: string, userId: string, uiLang: string,
+ *          sourceLink?: string, hint?: boolean}} args
+ * @returns {Promise<'ok'|'cached'|'same'|'empty'|'busy'|'limit'|'quota'|'unavailable'|'failed'>}
  */
-async function translateAndReply(responder, { rawText, targetCode, userId, uiLang }) {
+async function translateAndReply(responder, { rawText, targetCode, userId, uiLang, sourceLink, hint }) {
   await i18n.ensure(uiLang);
   const say = (key, vars) => i18n.t(key, uiLang, vars);
   const finish = content => responder.editReply({ content, components: [], allowedMentions: NO_MENTIONS });
 
   const text = rawText.trim();
-  if (!text) return finish(say('tr.empty'));
+  if (!text) { await finish(say('tr.empty')); return 'empty'; }
 
-  const slot = limits.reserve(userId);
-  if (!slot.ok) {
-    if (slot.reason === 'busy') return finish(say('tr.busy'));
-    if (slot.reason === 'user') return finish(say('tr.limit_user', { limit: slot.limit, minutes: slot.minutes }));
-    return finish(say('tr.limit_global'));
-  }
-
-  let result;
   const capped = service.capLength(text);
-  try {
-    result = await service.translate(capped.text, targetCode);
-    limits.release(userId);
-  } catch (err) {
-    limits.release(userId, { refund: true }); // our failure shouldn't cost the member a use
-    console.error('[UNAI] Translation failed:', err.message);
-    return finish(say('tr.failed'));
+  const k = cache.key(capped.text, targetCode);
+
+  let result = cache.get(k);
+  let status = 'ok';
+
+  if (result) {
+    status = 'cached';
+    freeQuota.bump('cache_hits');
+  } else if (cache.pending(k)) {
+    // Someone else asked for the same translation a moment ago — share their call.
+    try { result = await cache.pending(k); status = 'cached'; freeQuota.bump('cache_hits'); }
+    catch { await finish(say('tr.failed')); return 'failed'; }
+  } else {
+    const slot = limits.reserve(userId);
+    if (!slot.ok) {
+      switch (slot.reason) {
+        case 'busy': await finish(say('tr.busy')); return 'busy';
+        case 'user_hour': freeQuota.bump('limit_blocks'); await finish(say('tr.limit_user', { limit: slot.limit, minutes: slot.minutes })); return 'limit';
+        case 'user_day': freeQuota.bump('limit_blocks'); await finish(say('tr.limit_user_day', { limit: slot.limit, hours: slot.hours })); return 'limit';
+        case 'rpm': freeQuota.bump('limit_blocks'); await finish(say('tr.rate', { seconds: slot.seconds })); return 'limit';
+        case 'global': freeQuota.bump('limit_blocks'); await finish(say('tr.limit_global', { when: when(slot.until) })); return 'limit';
+        default: freeQuota.bump('quota_blocks'); await finish(say('tr.quota', { when: when(slot.until) })); return 'quota'; // paused | budget
+      }
+    }
+
+    const job = service.translate(capped.text, targetCode);
+    cache.track(k, job);
+    try {
+      result = await job;
+      limits.release(userId);
+      if (!result.sameLanguage) cache.set(k, result);
+    } catch (err) {
+      limits.release(userId, { refund: true }); // our failure shouldn't cost the member a use
+      if (err instanceof freeAi.FreeQuotaPausedError) {
+        freeQuota.bump('quota_blocks');
+        await finish(say('tr.quota', { when: when(err.until) }));
+        return 'quota';
+      }
+      if (err instanceof freeAi.NoFreeProviderError) { await finish(say('tr.no_provider')); return 'unavailable'; }
+      if (err?.isQuota) { // Google said "quota exceeded" mid-call; providerManager already paused translation
+        freeQuota.bump('quota_blocks');
+        await finish(say('tr.quota', { when: when(freeQuota.pausedUntil(freeQuota.translationModel()) || freeQuota.nextReset()) }));
+        return 'quota';
+      }
+      freeQuota.bump('failures');
+      console.error('[UNAI] Translation failed:', err.message);
+      await finish(say('tr.failed'));
+      return 'failed';
+    }
   }
 
   const targetName = languages.displayName(targetCode);
   if (result.sameLanguage) {
-    return finish(say('tr.same_language', { language: targetName }));
+    await finish(say('tr.same_language', { language: targetName }));
+    return 'same';
   }
 
-  const header = say('tr.result_header', { language: targetName, source: result.sourceLanguage || '?' });
+  const header = [
+    sourceLink ? say('tr.dm_source', { link: sourceLink }) : null,
+    say('tr.result_header', { language: targetName, source: result.sourceLanguage || '?' })
+  ].filter(Boolean).join('\n');
   const footer = [
-    result.note ? say('tr.note', { note: result.note }) : null,
-    capped.truncated ? say('tr.truncated', { max: capped.max }) : null
+    capped.truncated ? say('tr.truncated', { max: capped.max }) : null,
+    hint ? say('tr.dm_hint') : null
   ].filter(Boolean).map(l => `*${l}*`).join('\n');
 
-  // Discord caps a message at 2000 chars: split on line boundaries, first page
+  // Discord caps a message at 2000 chars: split on line boundaries; the first page
   // replaces the prompt, the rest follow as additional private messages.
-  const pages = paginateLines(result.translation.split('\n'), 1800);
+  const pages = paginateLines(result.translation.split('\n'), 1700);
   pages[0] = `${header}\n\n${pages[0]}`;
   if (footer) pages[pages.length - 1] += `\n\n${footer}`;
 
@@ -83,6 +136,7 @@ async function translateAndReply(responder, { rawText, targetCode, userId, uiLan
   for (let i = 1; i < pages.length; i++) {
     await responder.followUp({ content: pages[i].slice(0, 2000), flags: EPHEMERAL, allowedMentions: NO_MENTIONS });
   }
+  return status;
 }
 
 /**
@@ -108,4 +162,4 @@ async function respondWithLanguageChoices(interaction, { includeAuto = false } =
   await interaction.respond(choices).catch(() => {});
 }
 
-module.exports = { blockedReason, translateAndReply, unknownLanguageText, respondWithLanguageChoices, EPHEMERAL, NO_MENTIONS };
+module.exports = { blockedReason, translateAndReply, when, unknownLanguageText, respondWithLanguageChoices, EPHEMERAL, NO_MENTIONS };
