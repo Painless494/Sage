@@ -28,36 +28,58 @@ const DEFAULTS = {
   multilingual_enabled: 'true',            // master switch for answering in members' languages
   translation_enabled: 'true',             // master switch for Translate Message, 🌐 reactions and /translate
   translation_reactions_enabled: 'true',   // 🌐 reaction trigger (delivers by DM)
-  translation_model: '',                   // blank = same Gemini model as chat; else a Gemini *flash-lite* model id (own free quota)
+  translation_model: '',                   // BOT-WIDE (operator): blank = same Gemini model as chat; else a Gemini *flash-lite* model id
   translation_max_chars: '1500',           // longest text translated in one request
-  translation_user_hourly_limit: '4',      // per member, rolling hour
-  translation_user_daily_limit: '10',      // per member, rolling 24 hours
-  translation_rpm_limit: '4',              // whole server, per minute (free tiers allow ~10/min shared with chat)
-  translation_global_daily_limit: '150',   // whole server, ALL translations (incoming + outgoing), per Pacific-time day
-  write_user_hourly_limit: '6',            // outgoing (/write, Reply in their language, back-translate): per member per hour
-  write_user_daily_limit: '15',            // outgoing: per member per rolling 24 hours
-  write_global_daily_limit: '50',          // outgoing: whole server per day — counts INSIDE the 150 above, never on top   // whole server, per Pacific-time day (when the free quota resets)
-  free_tier_daily_requests: '500',         // YOUR model's free requests/day — copy from Google AI Studio's rate-limit page
-  translation_cache_minutes: '360',        // in-memory only; 0 disables the cache
+  translation_user_hourly_limit: '100',    // per member, rolling hour — reading translations (menu, 🌐, /translate)
+  translation_user_daily_limit: '500',     // per member, rolling 24 hours — reading
+  write_user_hourly_limit: '100',          // per member, rolling hour — writing (/write, Reply in their language, Back-translate)
+  write_user_daily_limit: '500',           // per member, rolling 24 hours — writing
+  translation_member_share_percent: '25',  // fair share: no member may use more than this % of the server's daily translation allocation (100 = off)
+  translation_quota_share_percent: '60',   // this server's daily translation allocation as a % of the free quota (the rest stays for chat)
+  translation_global_daily_limit: '0',     // exact override of that allocation (0 = automatic, from the % above)
+  write_share_percent: '40',               // writing's share of the allocation (it counts INSIDE it, never on top)
+  write_global_daily_limit: '0',           // exact override (0 = automatic)
+  translation_auto_share_percent: '20',    // automatic translation's share (future feature; never allowed to consume everything)
+  translation_auto_daily_limit: '0',       // exact override (0 = automatic)
+  translation_rpm_limit: '8',              // BOT-WIDE (operator): translations per minute (extra requests wait a few seconds instead of failing)
+  free_tier_daily_requests: '500',         // BOT-WIDE (operator): your model's free requests/day — copy from Google AI Studio's rate-limit page
+  free_tier_soft_percent: '75',            // BOT-WIDE (operator): above this % of the quota only manual translation is allowed (automatic stops)
+  free_tier_stop_percent: '90',            // BOT-WIDE (operator): HARD STOP — all translation pauses at this % of the quota until it resets
+  translation_localize_ui: 'true',         // BOT-WIDE (operator): translate UNAI's button/notice text into members' languages (one request per language, ever)
+  translation_cache_minutes: '360',        // BOT-WIDE (operator): in-memory only; 0 disables the cache
   translation_in_blocked_channels: 'false',// allow translating messages from UNAI-blocked channels
-  free_profile_v1: 'false'                 // internal: one-time migration to the free-tier limits above
+  free_profile_v1: 'false',                // internal: one-time migration to the free-tier limits above
+  limits_v2: 'false'                       // internal: one-time raise of the old restrictive defaults
 };
 
-const getStmt = db.prepare('SELECT value FROM config WHERE key = ?');
-const setStmt = db.prepare(
-  'INSERT INTO config (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
-);
+// Settings that belong to the whole bot (the shared AI key/quota), not to any one Discord
+// server. They live in the global database and only the bot operator can change them.
+// Everything else is per server: each server has its own config table.
+const GLOBAL_KEYS = new Set([
+  'ai_provider', 'translation_model', 'free_tier_daily_requests', 'translation_rpm_limit',
+  'free_tier_soft_percent', 'free_tier_stop_percent', 'translation_localize_ui', 'limits_v2_global',
+  'translation_cache_minutes', 'quota_pauses', 'commands_hash', 'legacy_tenant_migrated'
+]);
+const isGlobalKey = key => GLOBAL_KEYS.has(key);
+const handleFor = key => (GLOBAL_KEYS.has(key) ? db.global : db);
 
-function ensureDefaults() {
+const getRow = key => handleFor(key).prepare('SELECT value FROM config WHERE key = ?').get(key);
+const putRow = (key, value) => handleFor(key).prepare(
+  'INSERT INTO config (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+).run(key, value);
+
+// Missing settings are filled in with their defaults: bot-wide ones once at startup, a
+// server's own the first time that server's database is opened.
+function seedDefaults(wanted) {
   for (const [key, value] of Object.entries(DEFAULTS)) {
-    const row = getStmt.get(key);
-    if (!row) setStmt.run(key, value);
+    if (wanted(key) && !getRow(key)) putRow(key, value);
   }
 }
-ensureDefaults();
+seedDefaults(isGlobalKey);
+db.onGuildOpen(() => seedDefaults(key => !isGlobalKey(key)));
 
 function get(key) {
-  const row = getStmt.get(key);
+  const row = getRow(key);
   return row ? row.value : DEFAULTS[key];
 }
 
@@ -70,7 +92,7 @@ function getNumber(key) {
 }
 
 function set(key, value) {
-  setStmt.run(key, String(value));
+  putRow(key, String(value));
 }
 
 // --- Channels (allowlist) ---
@@ -118,7 +140,7 @@ function ensureTopics() {
   const insert = db.prepare('INSERT OR IGNORE INTO topics (name, enabled) VALUES (?, 1)');
   for (const t of DEFAULT_TOPICS) insert.run(t);
 }
-ensureTopics();
+db.onGuildOpen(ensureTopics); // every server starts with the default topics
 
 function setTopicEnabled(name, enabled) {
   db.prepare('INSERT INTO topics (name, enabled) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET enabled = excluded.enabled')
@@ -132,6 +154,7 @@ function enabledTopicNames() {
 }
 
 module.exports = {
+  isGlobalKey,
   get, getBool, getNumber, set,
   addChannel, removeChannel, listChannels, isChannelAllowed,
   addBlockedChannel, removeBlockedChannel, listBlockedChannels, isChannelBlocked,

@@ -24,8 +24,20 @@ const translateMessageCommand = require('./commands/translateMessageCommand');
 const translationSettingsCommand = require('./commands/translationSettingsCommand');
 const writeCommand = require('./commands/writeCommand');
 const replyInTheirLanguageCommand = require('./commands/replyInTheirLanguageCommand');
+const jokeCommand = require('./commands/jokeCommand');
+const factCommand = require('./commands/factCommand');
+const wordCommand = require('./commands/wordCommand');
+const triviaCommand = require('./commands/triviaCommand');
+const brainCommand = require('./commands/brainCommand');
+const leaderboardCommand = require('./commands/leaderboardCommand');
+const engageCommand = require('./commands/engageCommand');
+const engagementInteractions = require('./engagement/interactions');
+const engagementScheduler = require('./engagement/scheduler');
 const botCapabilities = require('./engine/botCapabilities');
 const reactionTranslate = require('./translation/reactionTranslate');
+const db = require('./config/db');
+const guildAccess = require('./guildAccess');
+const legacyMigration = require('./legacyMigration');
 const freeQuota = require('./translation/freeQuota');
 const { paginateLines } = require('./help/textPaginator');
 const { registerCommands } = require('./registerCommands');
@@ -46,7 +58,8 @@ client.commands = new Collection();
 for (const cmd of [
   aiCommand, knowledgeCommand, faqCommand, reviewCommand, profileCommand, backupCommand, sourcesCommand, pnwCommand, helpCommand,
   languageCommand, translateCommand, translateMessageCommand, translationSettingsCommand,
-  writeCommand, replyInTheirLanguageCommand
+  writeCommand, replyInTheirLanguageCommand,
+  jokeCommand, factCommand, wordCommand, triviaCommand, brainCommand, leaderboardCommand, engageCommand
 ]) {
   client.commands.set(cmd.data.name, cmd);
 }
@@ -57,11 +70,36 @@ client.once(Events.ClientReady, async c => {
   console.log(`[UNAI] Logged in as ${c.user.tag}`);
   console.log(`[UNAI] Serving ${c.guilds.cache.size} guild(s).`);
 
-  // Free-tier guardrails: lower the translation limits once on installs that predate them,
-  // and say plainly what the AI configuration is.
-  if (freeQuota.applyFreeProfileOnce()) console.log('[UNAI] Translation limits set to the free-tier profile (see /translation-settings admin status).');
+  // Who runs the bot (can change bot-wide settings): the application owner + BOT_OWNER_IDS.
+  await guildAccess.loadOperatorsFrom(c);
+
+  // Engagement module (jokes, brain challenge, facts, words, trivia): a once-a-minute scheduler. Zero AI.
+  engagementScheduler.start(c, guildAccess);
+
+  // Optional allowlist: leave any server that isn't on it.
+  for (const g of [...c.guilds.cache.values()]) {
+    if (!guildAccess.isGuildAllowed(g.id)) {
+      console.warn(`[UNAI] Server ${g.name} (${g.id}) is not in ALLOWED_GUILD_IDS — leaving it.`);
+      await g.leave().catch(() => {});
+    }
+  }
+
+  // Old single-server installs: hand the existing data to the server that owns it (copy, original kept).
+  try {
+    const mig = legacyMigration.run([...c.guilds.cache.keys()]);
+    if (!['skipped', 'done', 'none'].includes(mig.status)) console.log(`[UNAI] Data migration: ${mig.message}`);
+  } catch (err) {
+    console.error('[UNAI] Data migration failed (the original data file is untouched):', err.message);
+  }
+
+  // Give every server its own database (settings seeded, free-tier limits applied).
+  for (const g of c.guilds.cache.values()) db.ensureGuild(g.id);
+
   if (!process.env.GEMINI_API_KEY) console.error('[UNAI] GEMINI_API_KEY is not set: AI answers and translation are unavailable.');
   console.log(`[UNAI] AI mode: ${require('./ai/providerManager').isFreeOnly() ? 'FREE-ONLY (Gemini free tier; paid providers blocked)' : 'FREE_ONLY_MODE=false (other providers allowed)'}`);
+  if (process.env.DISCORD_GUILD_ID && c.guilds.cache.size > 1) {
+    console.warn('[UNAI] DISCORD_GUILD_ID is set, so slash commands are registered for that one server only. Unset it to make them available in every server.');
+  }
 
   // Auto-register slash/context commands so `npm run deploy-commands` is no
   // longer needed. Skipped when nothing changed; a failure never stops the bot.
@@ -77,43 +115,72 @@ client.once(Events.ClientReady, async c => {
     }
   }
 
-  // Periodic knowledge source sync (Section 39 - Automatic Knowledge
-  // Updates). Runs once shortly after startup, then on a fixed interval.
-  // A lockdown check happens inside each run rather than skipping the
-  // scheduler entirely, so sync resumes automatically the moment lockdown
-  // is lifted without needing a restart.
-const autoSyncEnabled =
-    process.env.AUTO_SOURCE_SYNC !== 'false';
-
-const intervalMinutes =
-    configManager.getNumber('google_doc_sync_interval_minutes') || 60;
-
-const runSync = async () => {
-    if (configManager.getBool('lockdown_enabled')) return;
-
-    try {
-        const results = await sourceManager.syncAllDueSources();
-        const changed = results.filter(r => r.synced);
-
-        if (changed.length > 0) {
-            console.log(`[UNAI] Knowledge source sync: ${changed.length} source(s) updated.`);
-        } else {
-            console.log('[UNAI] Knowledge source sync: no changes.');
-        }
-    } catch (err) {
-        console.error('[UNAI] Knowledge source sync failed:', err.message);
-    }
-};
-
-if (autoSyncEnabled) {
-    setTimeout(runSync, 2 * 60 * 1000);
-    setInterval(runSync, intervalMinutes * 60 * 1000);
-} else {
+  // Periodic knowledge source sync (Section 39 - Automatic Knowledge Updates), now per
+  // server: every few minutes each server whose own interval has elapsed is synced inside
+  // its own scope. A server in lockdown is skipped, and resumes by itself when lockdown ends.
+  if (process.env.AUTO_SOURCE_SYNC !== 'false') {
+    const lastRun = new Map();
+    const tick = async () => {
+      for (const g of client.guilds.cache.values()) {
+        if (!guildAccess.isGuildAllowed(g.id)) continue;
+        await db.runInGuild(g.id, async () => {
+          if (configManager.getBool('lockdown_enabled')) return;
+          const minutes = configManager.getNumber('google_doc_sync_interval_minutes') || 60;
+          if (Date.now() - (lastRun.get(g.id) || 0) < minutes * 60 * 1000) return;
+          lastRun.set(g.id, Date.now());
+          try {
+            const changed = (await sourceManager.syncAllDueSources()).filter(r => r.synced);
+            console.log(`[UNAI] Knowledge source sync (${g.id}): ${changed.length ? `${changed.length} source(s) updated` : 'no changes'}.`);
+          } catch (err) {
+            console.error(`[UNAI] Knowledge source sync failed (${g.id}):`, err.message);
+          }
+        });
+      }
+    };
+    setTimeout(tick, 2 * 60 * 1000);
+    setInterval(tick, 5 * 60 * 1000);
+  } else {
     console.log('[UNAI] Automatic knowledge sync is disabled.');
-}
+  }
+});
+
+// A new server: give it its own database straight away. A removed server's data is kept
+// (re-inviting restores it); delete data/guilds/<id>.db to erase it.
+client.on(Events.GuildCreate, async guild => {
+  if (!guildAccess.isGuildAllowed(guild.id)) {
+    console.warn(`[UNAI] Invited to ${guild.name} (${guild.id}), which is not in ALLOWED_GUILD_IDS — leaving.`);
+    return guild.leave().catch(() => {});
+  }
+  db.ensureGuild(guild.id);
+  console.log(`[UNAI] Joined server ${guild.name} (${guild.id}); now serving ${client.guilds.cache.size} server(s).`);
+});
+client.on(Events.GuildDelete, guild => {
+  console.log(`[UNAI] Removed from server ${guild.name || ''} (${guild.id}). Its data is kept in data/guilds/${guild.id}.db — delete that file to erase it.`);
 });
 
 client.on(Events.InteractionCreate, async interaction => {
+  // Buttons and forms on posted engagement questions (they must keep working after a restart).
+  if ((interaction.isButton() || interaction.isModalSubmit()) && String(interaction.customId).startsWith('eng:')) {
+    if (!interaction.guildId || !guildAccess.isGuildAllowed(interaction.guildId)) return;
+    return db.runInGuild(interaction.guildId, () => engagementInteractions.handle(interaction));
+  }
+
+  const isCommand = interaction.isChatInputCommand() || interaction.isMessageContextMenuCommand();
+  if (!isCommand && !interaction.isAutocomplete()) return; // buttons/forms belong to the collectors that created them
+
+  // Everything below runs inside the server's own data scope (see config/db.js).
+  if (!interaction.guildId) {
+    if (isCommand) await interaction.reply({ content: 'UNAI works inside servers only — please use it in a server channel.', flags: 64 }).catch(() => {});
+    return;
+  }
+  if (!guildAccess.isGuildAllowed(interaction.guildId)) {
+    if (isCommand) await interaction.reply({ content: 'UNAI is not enabled for this server.', flags: 64 }).catch(() => {});
+    return;
+  }
+  return db.runInGuild(interaction.guildId, () => handleInteraction(interaction));
+});
+
+async function handleInteraction(interaction) {
   // Language pickers (/language, /translate) suggest languages as you type.
   if (interaction.isAutocomplete()) {
     const cmd = client.commands.get(interaction.commandName);
@@ -149,14 +216,23 @@ client.on(Events.InteractionCreate, async interaction => {
       await interaction.reply(payload).catch(() => {});
     }
   }
-});
+}
 
 // 🌐 reaction on any message -> private translation by DM (see reactionTranslate.js)
 client.on(Events.MessageReactionAdd, (reaction, user) => {
-  reactionTranslate.handleReactionAdd(reaction, user).catch(err => console.error('[UNAI] Reaction handler error:', err.message));
+  const guildId = reaction.message?.guildId;
+  if (!guildId || !guildAccess.isGuildAllowed(guildId)) return;
+  db.runInGuild(guildId, () => reactionTranslate.handleReactionAdd(reaction, user))
+    .catch(err => console.error('[UNAI] Reaction handler error:', err.message));
 });
 
-client.on(Events.MessageCreate, async message => {
+client.on(Events.MessageCreate, message => {
+  if (!message.guild || message.author.bot || message.webhookId) return; // DMs are out of scope; bots are never answered
+  if (!guildAccess.isGuildAllowed(message.guild.id)) return;
+  return db.runInGuild(message.guild.id, () => handleMessage(message));
+});
+
+async function handleMessage(message) {
   try {
     if (message.author.bot || message.webhookId) return; // Section 12
     if (!message.guild) return; // DMs out of scope for v1
@@ -190,7 +266,7 @@ client.on(Events.MessageCreate, async message => {
     if (result.payload.escalate) {
       const escalationChannelId = configManager.get('escalation_channel_id');
       if (escalationChannelId) {
-        const channel = await client.channels.fetch(escalationChannelId).catch(() => null);
+        const channel = await message.guild.channels.fetch(escalationChannelId).catch(() => null); // this server's own channel only
         if (channel) {
           await channel.send({
             content: `🚩 **UNAI Escalation** — a question in ${message.channel} may need government attention.\n**User:** ${message.author}\n**Question:** ${message.content.slice(0, 500)}\n**Link:** ${message.url}`
@@ -202,6 +278,6 @@ client.on(Events.MessageCreate, async message => {
     console.error('[UNAI] Error handling message:', err);
     // Fail safely and silently to the user (Section 98) — errors go to logs, not chat.
   }
-});
+}
 
 client.login(process.env.DISCORD_TOKEN);

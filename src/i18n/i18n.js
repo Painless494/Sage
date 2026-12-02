@@ -19,13 +19,16 @@
 const crypto = require('crypto');
 const db = require('../config/db');
 const freeAi = require('../translation/freeAi');
+const config = require('../config/configManager');
 const languages = require('./languages');
 const EN = require('./uiStrings');
 
 const memory = new Map();        // lang -> { key: translatedText }
 const inFlight = new Map();      // lang -> Promise
 const failedAt = new Map();      // lang -> timestamp of last failed attempt
-const RETRY_AFTER_FAILURE_MS = 10 * 60 * 1000;
+// A language whose interface strings keep failing is retried less and less often (each try costs one request).
+const RETRY_STEPS_MS = [10 * 60 * 1000, 60 * 60 * 1000, 6 * 60 * 60 * 1000, 24 * 60 * 60 * 1000];
+const failures = new Map();      // lang -> consecutive failures
 
 const hash = text => crypto.createHash('sha1').update(text).digest('hex').slice(0, 12);
 const placeholders = text => (String(text).match(/\{\w+\}/g) || []).sort().join('|');
@@ -40,7 +43,7 @@ function parseJsonLoose(raw) {
 }
 
 function loadFromDb(lang) {
-  const rows = db.prepare('SELECT key, source_hash, text FROM ui_translations WHERE lang = ?').all(lang);
+  const rows = db.global.prepare('SELECT key, source_hash, text FROM ui_translations WHERE lang = ?').all(lang);
   const strings = {};
   const stale = new Set(Object.keys(EN));
   for (const row of rows) {
@@ -90,11 +93,12 @@ Respond with ONLY the JSON object.`;
  */
 async function ensure(lang) {
   if (isEnglish(lang) || !languages.getLanguage(lang)) return;
+  if (String(config.get('translation_localize_ui')) === 'false') return; // operator switch: never spend a request on interface text
   if (inFlight.has(lang)) return inFlight.get(lang);
 
   const cached = memory.get(lang);
   if (cached && cached.complete) return;
-  if (failedAt.has(lang) && Date.now() - failedAt.get(lang) < RETRY_AFTER_FAILURE_MS) return;
+  if (failedAt.has(lang) && Date.now() - failedAt.get(lang) < RETRY_STEPS_MS[Math.min((failures.get(lang) || 1) - 1, RETRY_STEPS_MS.length - 1)]) return;
 
   const job = (async () => {
     try {
@@ -103,11 +107,11 @@ async function ensure(lang) {
 
       if (missing.length > 0) {
         const fresh = await translateKeys(lang, missing);
-        const insert = db.prepare(`
+        const insert = db.global.prepare(`
           INSERT INTO ui_translations (lang, key, source_hash, text) VALUES (?, ?, ?, ?)
           ON CONFLICT(lang, key) DO UPDATE SET source_hash = excluded.source_hash, text = excluded.text, created_at = CURRENT_TIMESTAMP
         `);
-        db.transaction(() => {
+        db.global.transaction(() => {
           for (const [k, v] of Object.entries(fresh)) {
             insert.run(lang, k, hash(EN[k]), v);
             strings[k] = v;
@@ -115,11 +119,13 @@ async function ensure(lang) {
         })();
         // Anything still missing (rejected for placeholder damage) stays English for now.
         memory.set(lang, { strings, complete: Object.keys(fresh).length === missing.length });
-        if (Object.keys(fresh).length < missing.length) failedAt.set(lang, Date.now());
+        if (Object.keys(fresh).length < missing.length) { failedAt.set(lang, Date.now()); failures.set(lang, (failures.get(lang) || 0) + 1); }
+        else { failedAt.delete(lang); failures.delete(lang); }
       }
     } catch (err) {
       console.error(`[UNAI] Could not localize interface strings for "${lang}":`, err.message);
       failedAt.set(lang, Date.now());
+      failures.set(lang, (failures.get(lang) || 0) + 1);
     } finally {
       inFlight.delete(lang);
     }
@@ -149,8 +155,8 @@ async function tr(key, lang, vars) {
 
 /** Forget cached translations (all, or one language). Used by tests and admin tooling. */
 function resetCache(lang) {
-  if (lang) { memory.delete(lang); failedAt.delete(lang); db.prepare('DELETE FROM ui_translations WHERE lang = ?').run(lang); }
-  else { memory.clear(); failedAt.clear(); db.prepare('DELETE FROM ui_translations').run(); }
+  if (lang) { memory.delete(lang); failedAt.delete(lang); failures.delete(lang); db.global.prepare('DELETE FROM ui_translations WHERE lang = ?').run(lang); }
+  else { memory.clear(); failedAt.clear(); failures.clear(); db.global.prepare('DELETE FROM ui_translations').run(); }
 }
 
 module.exports = { ensure, t, tr, isEnglish, resetCache, STRINGS: EN };

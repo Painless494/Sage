@@ -209,6 +209,7 @@ async function execute(interaction) {
       configManager.set('official_answers_only', interaction.options.getBoolean('value'));
       return interaction.reply(`Official Answers Only mode: **${interaction.options.getBoolean('value')}**.`);
     case 'provider':
+      if (!(await require('../guildAccess').requireOperator(interaction))) return;
       if (ai.isFreeOnly() && interaction.options.getString('value') !== 'gemini') {
         return interaction.reply({ content: 'Free-only mode is on, so UNAI stays on **Gemini** (free tier) and can\'t be switched to a paid provider. Set `FREE_ONLY_MODE=false` on the server if you ever want that.', flags: 64 });
       }

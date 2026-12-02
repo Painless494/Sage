@@ -18,9 +18,10 @@ const PRICING_PER_MILLION_TOKENS = {
 };
 
 function logUsage({ provider, purpose, promptTokens = 0, outputTokens = 0 }) {
-  db.prepare(`
-    INSERT INTO api_usage (provider, purpose, prompt_tokens, output_tokens) VALUES (?, ?, ?, ?)
-  `).run(provider, purpose, promptTokens || 0, outputTokens || 0);
+  // Bot-wide table (the AI quota is shared by every server); guild_id says which server caused the call.
+  db.global.prepare(`
+    INSERT INTO api_usage (provider, purpose, prompt_tokens, output_tokens, guild_id) VALUES (?, ?, ?, ?, ?)
+  `).run(provider, purpose, promptTokens || 0, outputTokens || 0, db.currentGuildId());
 }
 
 function estimateCost(provider, promptTokens, outputTokens) {
@@ -29,13 +30,14 @@ function estimateCost(provider, promptTokens, outputTokens) {
   return (promptTokens / 1_000_000) * rate.input + (outputTokens / 1_000_000) * rate.output;
 }
 
+/** Usage caused by the CURRENT server only (a server never sees another server's numbers). */
 function usageSummary({ sinceHours = 24 } = {}) {
-  const rows = db.prepare(`
+  const rows = db.global.prepare(`
     SELECT provider, purpose, COUNT(*) as calls, SUM(prompt_tokens) as prompt_tokens, SUM(output_tokens) as output_tokens
     FROM api_usage
-    WHERE timestamp >= datetime('now', ?)
+    WHERE timestamp >= datetime('now', ?) AND guild_id = ?
     GROUP BY provider, purpose
-  `).all(`-${sinceHours} hours`);
+  `).all(`-${sinceHours} hours`, db.currentGuildId());
 
   let totalCalls = 0, totalCost = 0;
   const byProvider = {};

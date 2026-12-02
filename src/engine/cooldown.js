@@ -4,6 +4,10 @@
 // cooldowns are a short-term anti-spam measure, not durable state.
 // ============================================================
 const configManager = require('../config/configManager');
+const db = require('../config/db');
+
+// A member's cooldown in one server never affects another server: keys carry the server ID.
+const scoped = id => `${db.currentGuildId()}:${id}`;
 
 const lastReplyByUser = new Map();       // userId -> timestamp
 const channelReplyTimestamps = new Map(); // channelId -> [timestamps]
@@ -12,7 +16,7 @@ function canRespond(userId, channelId) {
   const now = Date.now();
 
   const perUserSeconds = configManager.getNumber('cooldown_per_user_seconds');
-  const lastUser = lastReplyByUser.get(userId) || 0;
+  const lastUser = lastReplyByUser.get(scoped(userId)) || 0;
   if (now - lastUser < perUserSeconds * 1000) {
     return { allowed: false, reason: 'user_cooldown' };
   }
@@ -28,7 +32,7 @@ function canRespond(userId, channelId) {
 
 function recordResponse(userId, channelId) {
   const now = Date.now();
-  lastReplyByUser.set(userId, now);
+  lastReplyByUser.set(scoped(userId), now);
   const timestamps = (channelReplyTimestamps.get(channelId) || []).filter(t => now - t < 60000);
   timestamps.push(now);
   channelReplyTimestamps.set(channelId, timestamps);

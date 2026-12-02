@@ -15,6 +15,7 @@ const service = require('./translationService');
 const cache = require('./cache');
 const freeQuota = require('./freeQuota');
 const freeAi = require('./freeAi');
+const { confidentlyIs } = require('../i18n/languageGuess');
 const { paginateLines } = require('../help/textPaginator');
 
 const EPHEMERAL = MessageFlags.Ephemeral;
@@ -60,6 +61,14 @@ async function translateAndReply(responder, { rawText, targetCode, userId, uiLan
   if (!text) { await finish(say('tr.empty')); return 'empty'; }
 
   const capped = service.capLength(text);
+
+  // Free, local shortcut: if the text is clearly ALREADY in the target language there is nothing to translate,
+  // so no request is made (saves the quota; the AI is only asked when we can't be sure).
+  if (confidentlyIs(capped.text, targetCode)) {
+    freeQuota.bump('local_skips');
+    await finish(say('tr.same_language', { language: languages.displayName(targetCode) }));
+    return 'same';
+  }
   const k = cache.key(capped.text, targetCode);
 
   let result = cache.get(k);
@@ -73,13 +82,15 @@ async function translateAndReply(responder, { rawText, targetCode, userId, uiLan
     try { result = await cache.pending(k); status = 'cached'; freeQuota.bump('cache_hits'); }
     catch { await finish(say('tr.failed')); return 'failed'; }
   } else {
-    const slot = limits.reserve(userId);
+    const maybeSlot = limits.reserveOrWait(userId, 'in');           // no await unless it must wait: keeps our place in the cache/in-flight line
+    const slot = typeof maybeSlot?.then === 'function' ? await maybeSlot : maybeSlot;
     if (!slot.ok) {
       switch (slot.reason) {
         case 'busy': await finish(say('tr.busy')); return 'busy';
         case 'user_hour': freeQuota.bump('limit_blocks'); await finish(say('tr.limit_user', { limit: slot.limit, minutes: slot.minutes })); return 'limit';
         case 'user_day': freeQuota.bump('limit_blocks'); await finish(say('tr.limit_user_day', { limit: slot.limit, hours: slot.hours })); return 'limit';
         case 'rpm': freeQuota.bump('limit_blocks'); await finish(say('tr.rate', { seconds: slot.seconds })); return 'limit';
+        case 'member_share': freeQuota.bump('limit_blocks'); await finish(say('tr.limit_share', { limit: slot.limit, when: when(slot.until) })); return 'limit';
         case 'global': freeQuota.bump('limit_blocks'); await finish(say('tr.limit_global', { when: when(slot.until) })); return 'limit';
         default: freeQuota.bump('quota_blocks'); await finish(say('tr.quota', { when: when(slot.until) })); return 'quota'; // paused | budget
       }

@@ -14,6 +14,7 @@ const {
   ButtonBuilder, ButtonStyle, ComponentType
 } = require('discord.js');
 const { paginateLines } = require('../help/textPaginator');
+const db = require('../config/db');
 
 const category = 'General';
 const memberFacing = true;
@@ -28,6 +29,7 @@ const data = new SlashCommandBuilder()
 const CATEGORY_ORDER = [
   'General',
   'Language & Translation',
+  'Engagement & Fun',
   'Configuration & Administration',
   'Knowledge Base',
   'Knowledge Sources',
@@ -123,10 +125,10 @@ async function execute(interaction) {
 
   if (pages.length <= 1) return;
 
-  const collector = reply.createMessageComponentCollector({
+  const collector = db.bindEmitter(reply.createMessageComponentCollector({
     componentType: ComponentType.Button,
     time: 5 * 60 * 1000
-  });
+  }));
 
   collector.on('collect', async i => {
     if (i.user.id !== interaction.user.id) {

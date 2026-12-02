@@ -20,6 +20,7 @@ const {
   ModalBuilder, TextInputBuilder, TextInputStyle
 } = require('discord.js');
 const configManager = require('../config/configManager');
+const db = require('../config/db');
 const i18n = require('../i18n/i18n');
 const languages = require('../i18n/languages');
 const languagePrefs = require('../i18n/languagePrefs');
@@ -27,6 +28,7 @@ const limits = require('./limits');
 const service = require('./translationService');
 const freeQuota = require('./freeQuota');
 const freeAi = require('./freeAi');
+const { confidentlyIs } = require('../i18n/languageGuess');
 const { paginateLines } = require('../help/textPaginator');
 const { EPHEMERAL, NO_MENTIONS, unknownLanguageText, when } = require('./translateFlow');
 
@@ -51,6 +53,7 @@ function slotMessage(slot) {
     case 'user_day': freeQuota.bump('limit_blocks'); return { key: 'tr.limit_user_day', vars: { limit: slot.limit, hours: slot.hours } };
     case 'rpm': freeQuota.bump('limit_blocks'); return { key: 'tr.rate', vars: { seconds: slot.seconds } };
     case 'out_global': freeQuota.bump('limit_blocks'); return { key: 'wr.limit_out_global', vars: { when: when(slot.until) } };
+    case 'member_share': freeQuota.bump('limit_blocks'); return { key: 'tr.limit_share', vars: { limit: slot.limit, when: when(slot.until) } };
     case 'global': freeQuota.bump('limit_blocks'); return { key: 'tr.limit_global', vars: { when: when(slot.until) } };
     default: freeQuota.bump('quota_blocks'); return { key: 'tr.quota', vars: { when: when(slot.until) } }; // paused | budget
   }
@@ -61,7 +64,7 @@ function slotMessage(slot) {
  * @returns {Promise<{ok: true, value: any} | {ok: false, key: string, vars?: object}>}
  */
 async function attempt(userId, job) {
-  const slot = limits.reserve(userId, 'out');
+  const slot = await limits.reserveWithWait(userId, 'out');
   if (!slot.ok) return { ok: false, ...slotMessage(slot) };
   try {
     const value = await job();
@@ -83,6 +86,12 @@ async function attempt(userId, job) {
 
 const statusFor = key => (key === 'tr.quota' ? 'quota' : key === 'tr.no_provider' ? 'unavailable' : key === 'tr.failed' ? 'failed' : 'limit');
 
+/** Translates a draft, unless it is clearly already in the target language (then no request is made). */
+async function produce(userId, { draft, targetCode, tone, context }) {
+  if (confidentlyIs(draft, targetCode)) { freeQuota.bump('local_skips'); return { ok: true, value: draft }; }
+  return attempt(userId, () => service.translateOutgoing({ draft, targetCode, tone, context }));
+}
+
 /**
  * @param {object} responder - an acknowledged (deferred) interaction: editReply/followUp
  * @param {{draft: string, targetCode: string, tone?: string, contextText?: string, notice?: string,
@@ -103,7 +112,7 @@ async function composeAndShow(responder, args) {
   const max = maxDraftChars();
   if (draft.length > max) { await finish(say('wr.too_long', { length: draft.length, max })); return 'too_long'; }
 
-  const first = await attempt(userId, () => service.translateOutgoing({ draft, targetCode, tone, context: contextText }));
+  const first = await produce(userId, { draft, targetCode, tone, context: contextText });
   if (!first.ok) {
     await finish(failText(first));
     return statusFor(first.key);
@@ -139,7 +148,8 @@ async function composeAndShow(responder, args) {
     await responder.followUp({ content: shown.pages[i].slice(0, 2000), flags: EPHEMERAL, allowedMentions: NO_MENTIONS });
   }
 
-  const collector = message?.createMessageComponentCollector?.({ componentType: ComponentType.Button, time: BUTTON_WINDOW_MS });
+  const rawCollector = message?.createMessageComponentCollector?.({ componentType: ComponentType.Button, time: BUTTON_WINDOW_MS });
+  const collector = rawCollector && db.bindEmitter(rawCollector); // keep this server's data scope inside button handlers
   if (!collector) return 'ok';
 
   const notify = (i, f) => i.followUp({ content: failText(f), flags: EPHEMERAL, allowedMentions: NO_MENTIONS }).catch(() => {});
@@ -181,7 +191,7 @@ async function composeAndShow(responder, args) {
       if (!chosen) return submitted.reply({ content: unknownLanguageText(typed, uiLang), flags: EPHEMERAL });
 
       await submitted.deferUpdate();
-      const res = await attempt(userId, () => service.translateOutgoing({ draft, targetCode: chosen.code, tone, context: contextText }));
+      const res = await produce(userId, { draft, targetCode: chosen.code, tone, context: contextText });
       if (!res.ok) return notify(submitted, res);
       targetCode = chosen.code;
       current = { translation: res.value, back: null };

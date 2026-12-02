@@ -15,6 +15,7 @@ const languages = require('../i18n/languages');
 const languagePrefs = require('../i18n/languagePrefs');
 const limits = require('../translation/limits');
 const flow = require('../translation/translateFlow');
+const guildAccess = require('../guildAccess');
 
 const category = 'Language & Translation';
 const memberFacing = true;
@@ -33,19 +34,26 @@ const data = new SlashCommandBuilder()
     .addSubcommand(sc => sc.setName('reactions').setDescription('Turn the 🌐 reaction trigger on or off')
       .addBooleanOption(o => o.setName('enabled').setDescription('Enabled?').setRequired(true)))
     .addSubcommand(sc => sc.setName('limits').setDescription('Set translation usage limits')
-      .addIntegerOption(o => o.setName('per_user_hour').setDescription('Translations per member per hour').setRequired(false).setMinValue(1).setMaxValue(100))
-      .addIntegerOption(o => o.setName('per_user_day').setDescription('Translations per member per 24 hours').setRequired(false).setMinValue(1).setMaxValue(500))
-      .addIntegerOption(o => o.setName('per_server_day').setDescription('Translations for the whole server per day').setRequired(false).setMinValue(1).setMaxValue(5000))
-      .addIntegerOption(o => o.setName('write_per_hour').setDescription('Writing translations per member per hour').setRequired(false).setMinValue(1).setMaxValue(100))
-      .addIntegerOption(o => o.setName('write_per_day').setDescription('Writing translations per member per 24 hours').setRequired(false).setMinValue(1).setMaxValue(500))
-      .addIntegerOption(o => o.setName('write_per_server_day').setDescription('Writing translations server-wide per day (inside the overall cap)').setRequired(false).setMinValue(1).setMaxValue(5000))
-      .addIntegerOption(o => o.setName('per_minute').setDescription('Server-wide translations per minute').setRequired(false).setMinValue(1).setMaxValue(60))
+      .addIntegerOption(o => o.setName('per_user_hour').setDescription('Reading translations per member per hour').setRequired(false).setMinValue(1).setMaxValue(10000))
+      .addIntegerOption(o => o.setName('per_user_day').setDescription('Reading translations per member per 24 hours').setRequired(false).setMinValue(1).setMaxValue(100000))
+      .addIntegerOption(o => o.setName('per_server_day').setDescription('Exact server allocation per day (0 = automatic from the free quota)').setRequired(false).setMinValue(0).setMaxValue(100000))
+      .addIntegerOption(o => o.setName('write_per_hour').setDescription('Writing translations per member per hour').setRequired(false).setMinValue(1).setMaxValue(10000))
+      .addIntegerOption(o => o.setName('write_per_day').setDescription('Writing translations per member per 24 hours').setRequired(false).setMinValue(1).setMaxValue(100000))
+      .addIntegerOption(o => o.setName('write_per_server_day').setDescription('Exact writing allocation per day (0 = automatic)').setRequired(false).setMinValue(0).setMaxValue(100000))
+      .addIntegerOption(o => o.setName('member_share_percent').setDescription('Fair share: most one member may use of the daily allocation, % (100 = off)').setRequired(false).setMinValue(1).setMaxValue(100))
+      .addIntegerOption(o => o.setName('server_share_percent').setDescription('Server allocation as % of the free quota (default 60)').setRequired(false).setMinValue(1).setMaxValue(100))
+      .addIntegerOption(o => o.setName('write_share_percent').setDescription('Writing\'s share of the allocation, % (default 40)').setRequired(false).setMinValue(1).setMaxValue(100))
+      .addIntegerOption(o => o.setName('auto_share_percent').setDescription('Automatic translation\'s share of the allocation, % (default 20)').setRequired(false).setMinValue(0).setMaxValue(100))
+      .addIntegerOption(o => o.setName('per_minute').setDescription('Bot-wide translations per minute [Operator]').setRequired(false).setMinValue(1).setMaxValue(60))
       .addIntegerOption(o => o.setName('max_chars').setDescription('Longest text translated at once').setRequired(false).setMinValue(200).setMaxValue(4000)))
-    .addSubcommand(sc => sc.setName('quota').setDescription('Tell UNAI your Gemini free requests/day (from Google AI Studio)')
-      .addIntegerOption(o => o.setName('free_requests_per_day').setDescription('Your model\'s free requests per day').setRequired(true).setMinValue(10).setMaxValue(100000)))
-    .addSubcommand(sc => sc.setName('model').setDescription('Use a separate Gemini Flash-Lite model for translation (its own free quota)')
+    .addSubcommand(sc => sc.setName('quota').setDescription('[Operator] Your Gemini free requests/day (from Google AI Studio)')
+      .addIntegerOption(o => o.setName('free_requests_per_day').setDescription('Your model\'s free requests per day').setRequired(false).setMinValue(10).setMaxValue(100000))
+      .addIntegerOption(o => o.setName('soft_percent').setDescription('Above this % of the quota only manual translation continues (default 75)').setRequired(false).setMinValue(20).setMaxValue(95))
+      .addIntegerOption(o => o.setName('stop_percent').setDescription('HARD STOP: all translation pauses at this % of the quota (default 90)').setRequired(false).setMinValue(50).setMaxValue(98))
+      .addBooleanOption(o => o.setName('localize_ui').setDescription('Translate UNAI\'s button/notice text per language (1 request per language, ever)').setRequired(false)))
+    .addSubcommand(sc => sc.setName('model').setDescription('[Operator] Use a separate Gemini Flash-Lite model for translation')
       .addStringOption(o => o.setName('name').setDescription('Model id, e.g. gemini-3.1-flash-lite — or "default" to share the chat model').setRequired(true)))
-    .addSubcommand(sc => sc.setName('resume').setDescription('Clear a quota pause now (only helps if the quota really has reset)'))
+    .addSubcommand(sc => sc.setName('resume').setDescription('[Operator] Clear a quota pause now (only if the quota has reset)'))
     .addSubcommand(sc => sc.setName('blocked-channels').setDescription('Allow translating messages in channels blocked with /ai blacklist?')
       .addBooleanOption(o => o.setName('allowed').setDescription('Allow?').setRequired(true))));
 
@@ -67,8 +75,9 @@ async function viewSettings(interaction) {
     '**Your language settings**',
     `**UNAI answers you in:** ${describe(prefs.response, '*Auto-detect — I match the language you write in*')}`,
     `**Messages translate into:** ${translationLine}`,
-    `**Reading translations used:** ${s.userHour} of ${s.userHourLimit} this hour · ${s.userDay} of ${s.userDayLimit} in the last 24 hours`,
-    `**Writing translations used (/write, Reply in their language, Back-translate):** ${s.outHour} of ${s.outHourLimit} this hour · ${s.outDay} of ${s.outDayLimit} in the last 24 hours`,
+    `**Reading translations:** ${s.userHour}/${s.userHourLimit} this hour · ${s.userDay}/${s.userDayLimit} in 24 h`,
+    `**Writing translations (/write, Reply in their language, Back-translate):** ${s.outHour}/${s.outHourLimit} this hour · ${s.outDay}/${s.outDayLimit} in 24 h`,
+    `**Your share of today's free translations:** ${s.shareUsed} of ${s.shareLimit} *(a fair-share cap so everyone gets a turn; resets at midnight Pacific)*`,
     '',
     'Change either with `/language`. Translate a message with long-press / right-click → **Apps → Translate Message** (private, only you see it) or react to it with 🌐 (delivered by DM).',
     '*UNAI stores just your two language choices — never message text or translations.*'
@@ -89,22 +98,26 @@ async function adminStatus(interaction) {
   const q = freeQuota.snapshot();
   const on = k => (configManager.getBool(k) ? 'on' : 'off');
   const l = limits.status(interaction.user.id);
-  const meter = (used, total) => `${used} / ${total} (${Math.min(100, Math.round((used / total) * 100))}%)`;
+  const pct = (used, total) => `${used} / ${total} (${Math.min(100, Math.round((used / Math.max(1, total)) * 100))}%)`;
   const chatProvider = configManager.get('ai_provider');
+  const state = q.pausedUntil ? `⏸️ **Paused — free quota reached.** Resumes ${flow.when(q.pausedUntil)}.`
+    : q.bucketUsed >= q.stopAt ? `⛔ **Hard stop reached.** Translation resumes ${flow.when(q.resetsAt)}.`
+    : q.bucketUsed >= q.softAt ? `🟠 **Constrained:** only manual translation is allowed until ${flow.when(q.resetsAt)}.`
+    : `🟢 Normal. The free quota resets ${flow.when(q.resetsAt)} (midnight Pacific).`;
 
   const lines = [
     '**Translation — free-tier status**',
-    `**Translation:** ${on('translation_enabled')} · **🌐 reactions:** ${on('translation_reactions_enabled')} · **Multilingual answers:** ${on('multilingual_enabled')}`,
-    `**AI:** Gemini only (${ai.isFreeOnly() ? 'free-only mode ON' : '⚠️ FREE_ONLY_MODE is off'}) · translation model: \`${q.model}\` ${q.sharesQuota ? '(shares its free quota with chat)' : '(own free quota)'}`,
-    `**Free quota used today (${q.sharesQuota ? 'chat + translation' : 'translation'}):** ${meter(q.bucketUsed, q.freeBudget)} — translation pauses at ${q.stopAt}`,
-    `**Translations today (server, all kinds):** ${meter(q.serverToday, l.serverLimit)} · **of which writing:** ${meter(q.serverOutToday, l.serverOutLimit)} · **cache hits:** ${q.cacheHits} · **blocked by limits:** ${q.limitBlocks} · **blocked by quota:** ${q.quotaBlocks} · **failures:** ${q.failures}`,
-    `**Limits — reading:** ${l.userHourLimit}/member/hour · ${l.userDayLimit}/member/day · **writing:** ${l.outHourLimit}/member/hour · ${l.outDayLimit}/member/day · ${configManager.get('translation_rpm_limit')}/minute · ${configManager.get('translation_max_chars')} characters per request · cache ${configManager.get('translation_cache_minutes')} min (memory only)`,
-    q.pausedUntil ? `⏸️ **Paused — free quota reached.** Resumes ${flow.when(q.pausedUntil)}.` : `The free quota resets ${flow.when(q.resetsAt)} (midnight Pacific).`,
-    `**Blocked channels:** translation ${configManager.getBool('translation_in_blocked_channels') ? 'allowed' : 'not allowed'}`
+    `**Translation:** ${on('translation_enabled')} · **🌐:** ${on('translation_reactions_enabled')} · **Multilingual answers:** ${on('multilingual_enabled')} · **Localised UI text:** ${String(configManager.get('translation_localize_ui')) === 'false' ? 'off' : 'on'}`,
+    `**AI:** Gemini only (${ai.isFreeOnly() ? 'free-only ON' : '⚠️ FREE_ONLY_MODE off'}) · model \`${q.model}\` ${q.sharesQuota ? '(shares the free quota with chat)' : '(own free quota)'}`,
+    `**Free quota used today (${q.sharesQuota ? 'chat + translation' : 'translation'}):** ${pct(q.bucketUsed, q.freeBudget)} · soft limit ${q.softAt} · **hard stop ${q.stopAt}**`,
+    state,
+    `**This server today:** ${pct(q.serverToday, l.serverLimit)} translations · writing ${pct(q.serverOutToday, l.serverOutLimit)} · automatic ${l.serverAutoToday}/${l.serverAutoLimit}`,
+    `**Per member:** reading ${l.userHourLimit}/h, ${l.userDayLimit}/day · writing ${l.outHourLimit}/h, ${l.outDayLimit}/day · fair share ${l.shareLimit}/day · ${configManager.get('translation_rpm_limit')}/min bot-wide · ${configManager.get('translation_max_chars')} chars`,
+    `**Requests avoided today:** ${q.cacheHits} cache hits · ${q.localSkips} already-in-language · **blocked** by limits ${q.limitBlocks}, by quota ${q.quotaBlocks} · failures ${q.failures}`
   ];
   if (chatProvider !== 'gemini') lines.push(`⚠️ /ai provider is set to ${chatProvider}; ${ai.isFreeOnly() ? 'free-only mode is routing everything to Gemini anyway.' : 'that provider may charge.'}`);
-  lines.push('*Counts are UNAI\'s own tally. Google\'s AI Studio rate-limit page is the source of truth for your real quota.*');
-  return interaction.editReply({ content: lines.join('\n') });
+  lines.push('*UNAI\'s own tally; Google\'s AI Studio page is the source of truth. Full explanation: docs/TRANSLATION_LIMITS.md*');
+  return interaction.editReply({ content: lines.join('\n').slice(0, 1990) });
 }
 
 async function execute(interaction) {
@@ -148,8 +161,11 @@ async function execute(interaction) {
     if (sub === 'limits') {
       const map = [['per_user_hour', 'translation_user_hourly_limit'], ['per_user_day', 'translation_user_daily_limit'],
         ['per_server_day', 'translation_global_daily_limit'], ['write_per_hour', 'write_user_hourly_limit'], ['write_per_day', 'write_user_daily_limit'],
-        ['write_per_server_day', 'write_global_daily_limit'], ['per_minute', 'translation_rpm_limit'], ['max_chars', 'translation_max_chars']];
+        ['write_per_server_day', 'write_global_daily_limit'], ['member_share_percent', 'translation_member_share_percent'],
+        ['server_share_percent', 'translation_quota_share_percent'], ['write_share_percent', 'write_share_percent'], ['auto_share_percent', 'translation_auto_share_percent'],
+        ['per_minute', 'translation_rpm_limit'], ['max_chars', 'translation_max_chars']];
       let changed = 0;
+      if (interaction.options.getInteger('per_minute') !== null && !(await guildAccess.requireOperator(interaction))) return; // bot-wide
       for (const [opt, key] of map) {
         const v = interaction.options.getInteger(opt);
         if (v !== null) { configManager.set(key, v); changed++; }
@@ -158,8 +174,18 @@ async function execute(interaction) {
       return adminStatus(interaction);
     }
 
+    if (['quota', 'model', 'resume'].includes(sub) && !(await guildAccess.requireOperator(interaction))) return;
+
     if (sub === 'quota') {
-      configManager.set('free_tier_daily_requests', interaction.options.getInteger('free_requests_per_day'));
+      const free = interaction.options.getInteger('free_requests_per_day'), soft = interaction.options.getInteger('soft_percent'),
+        stop = interaction.options.getInteger('stop_percent'), localize = interaction.options.getBoolean('localize_ui');
+      if (free === null && soft === null && stop === null && localize === null) return interaction.editReply({ content: 'Give at least one value to change.' });
+      const newSoft = soft ?? Number(configManager.get('free_tier_soft_percent') || 75), newStop = stop ?? Number(configManager.get('free_tier_stop_percent') || 90);
+      if (newSoft > newStop) return interaction.editReply({ content: `The soft limit (${newSoft}%) can't be higher than the hard stop (${newStop}%).` });
+      if (free !== null) configManager.set('free_tier_daily_requests', free);
+      if (soft !== null) configManager.set('free_tier_soft_percent', soft);
+      if (stop !== null) configManager.set('free_tier_stop_percent', stop);
+      if (localize !== null) configManager.set('translation_localize_ui', localize);
       return adminStatus(interaction);
     }
 

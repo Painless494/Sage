@@ -9,13 +9,14 @@
 // They default to the same value when a member picks a language
 // with the default "both" scope, but either can be changed alone
 // and neither reads the other at runtime.
-// Stored data is deliberately minimal: Discord ID + two codes.
+// Stored data is deliberately minimal: Discord ID + language codes. A member's own
+// choice follows them across servers, so it lives in the bot-wide database.
 // ============================================================
 const db = require('../config/db');
 const languages = require('./languages');
 
 function get(userId) {
-  const row = db.prepare('SELECT response_language, translation_language, write_language FROM member_language_prefs WHERE discord_id = ?').get(userId);
+  const row = db.global.prepare('SELECT response_language, translation_language, write_language FROM member_language_prefs WHERE discord_id = ?').get(userId);
   return {
     response: row?.response_language || null,
     translation: row?.translation_language || null,
@@ -25,7 +26,7 @@ function get(userId) {
 }
 
 function upsert(userId, response, translation, write) {
-  db.prepare(`
+  db.global.prepare(`
     INSERT INTO member_language_prefs (discord_id, response_language, translation_language, write_language, updated_at)
     VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
     ON CONFLICT(discord_id) DO UPDATE SET
@@ -54,7 +55,7 @@ function set(userId, changes) {
 }
 
 function remove(userId) {
-  return db.prepare('DELETE FROM member_language_prefs WHERE discord_id = ?').run(userId).changes > 0;
+  return db.global.prepare('DELETE FROM member_language_prefs WHERE discord_id = ?').run(userId).changes > 0;
 }
 
 /** Where Translate Message aims when the member doesn't choose: saved setting, Discord app language, English. */
@@ -70,7 +71,7 @@ function interfaceLanguage(userId, discordLocale) {
 }
 
 function exportAll() {
-  return db.prepare('SELECT discord_id, response_language, translation_language, write_language FROM member_language_prefs').all();
+  return db.global.prepare('SELECT discord_id, response_language, translation_language, write_language FROM member_language_prefs').all();
 }
 
 module.exports = { get, set, remove, effectiveTranslationLanguage, interfaceLanguage, exportAll };

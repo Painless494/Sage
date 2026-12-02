@@ -56,4 +56,25 @@ function guessNonEnglish(text) {
   return null;
 }
 
-module.exports = { guessNonEnglish };
+/**
+ * True only when we are SURE the text is written in `code`, using the same offline stop-word method
+ * (no API call). Used to skip pointless translation requests ("translate this German text into German").
+ * Deliberately conservative: needs at least 6 words, Latin script only, a clear lead over every other
+ * language and a healthy share of stop words — otherwise it says false and the AI decides as usual.
+ * Only covers languages with stop-word lists (en, de, fr, es, pt, it, nl); never non-Latin scripts,
+ * which are too ambiguous (Cyrillic covers several languages, Arabic script covers several, etc.).
+ */
+function confidentlyIs(text, code) {
+  if (!SETS[code]) return false;
+  const clean = String(text || '').replace(/<[^>]+>/g, ' ').replace(/https?:\/\/\S+/g, ' ').replace(/`[^`]*`/g, ' ');
+  if ([...clean].some(ch => /\p{L}/u.test(ch) && !/\p{Script=Latin}/u.test(ch))) return false;
+  const words = fold(clean).split(/[^\p{L}]+/u).filter(Boolean);
+  if (words.length < 6) return false;
+  const score = {};
+  for (const [lang, set] of Object.entries(SETS)) score[lang] = words.filter(w => set.has(w)).length;
+  const mine = score[code];
+  const rival = Math.max(...Object.entries(score).filter(([l]) => l !== code).map(([, v]) => v));
+  return mine >= 4 && mine >= 2 * rival && mine / words.length >= 0.3;
+}
+
+module.exports = { guessNonEnglish, confidentlyIs };

@@ -11,7 +11,9 @@ const commands = [
   './commands/profileCommand', './commands/backupCommand', './commands/sourcesCommand', './commands/pnwCommand',
   './commands/helpCommand', './commands/languageCommand', './commands/translateCommand',
   './commands/translateMessageCommand', './commands/translationSettingsCommand',
-  './commands/writeCommand', './commands/replyInTheirLanguageCommand'
+  './commands/writeCommand', './commands/replyInTheirLanguageCommand',
+  './commands/jokeCommand', './commands/factCommand', './commands/wordCommand', './commands/triviaCommand',
+  './commands/brainCommand', './commands/leaderboardCommand', './commands/engageCommand'
 ].map(p => require(p));
 
 registerCommands(commands, { force: true })

@@ -73,9 +73,10 @@ function normalize(text) {
 function isAbusiveRepeat(userId, text) {
   const now = Date.now();
   const norm = normalize(text);
-  const history = (recentMessagesByUser.get(userId) || []).filter(m => now - m.ts < REPEAT_WINDOW_MS);
+  const key = `${db.currentGuildId()}:${userId}`; // per server: repeating yourself in one server says nothing about another
+  const history = (recentMessagesByUser.get(key) || []).filter(m => now - m.ts < REPEAT_WINDOW_MS);
   history.push({ text: norm, ts: now });
-  recentMessagesByUser.set(userId, history);
+  recentMessagesByUser.set(key, history);
 
   const matches = history.filter(m => m.text === norm).length;
   return matches >= REPEAT_THRESHOLD;

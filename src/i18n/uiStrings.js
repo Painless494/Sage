@@ -26,6 +26,7 @@ module.exports = {
   'tr.busy': 'Your previous translation is still in progress — one moment.',
   'tr.limit_user': 'You\'ve reached your translation limit ({limit} per hour). Try again in about {minutes} minute(s).',
   'tr.limit_user_day': 'You\'ve used your {limit} translations for today. Try again in about {hours} hour(s).',
+  'tr.limit_share': 'You\'ve used your fair share of today\'s free translations ({limit}), so everyone gets a turn. It resets {when}.',
   'tr.limit_global': 'UNAI has reached today\'s free translation limit. It resets {when}.',
   'tr.quota': 'The free translation allowance has been reached for now. Translations will resume {when}.',
   'tr.rate': 'Translation is busy right now. Please try again in about {seconds} seconds.',

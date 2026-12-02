@@ -13,6 +13,7 @@ const {
   ModalBuilder, TextInputBuilder, TextInputStyle
 } = require('discord.js');
 const i18n = require('../i18n/i18n');
+const db = require('../config/db');
 const languages = require('../i18n/languages');
 const languagePrefs = require('../i18n/languagePrefs');
 const service = require('../translation/translationService');
@@ -61,7 +62,7 @@ async function execute(interaction) {
     allowedMentions: flow.NO_MENTIONS
   });
 
-  const collector = reply.createMessageComponentCollector({ componentType: ComponentType.Button, time: PROMPT_TIMEOUT_MS });
+  const collector = db.bindEmitter(reply.createMessageComponentCollector({ componentType: ComponentType.Button, time: PROMPT_TIMEOUT_MS }));
   let started = false;
 
   const run = (responder, code) => {

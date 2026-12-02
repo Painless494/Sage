@@ -14,6 +14,7 @@ const {
   ModalBuilder, TextInputBuilder, TextInputStyle
 } = require('discord.js');
 const permissionEngine = require('../permissions/permissionEngine');
+const db = require('../config/db');
 const faqManager = require('../knowledge/faqManager');
 const { paginateLines } = require('../help/textPaginator');
 
@@ -67,7 +68,7 @@ async function confirmDestructive(interaction, { content, confirmLabel, onConfir
   );
   const reply = await interaction.reply({ content, components: [row], flags: EPHEMERAL, fetchReply: true });
 
-  const collector = reply.createMessageComponentCollector({ componentType: ComponentType.Button, time: 60 * 1000 });
+  const collector = db.bindEmitter(reply.createMessageComponentCollector({ componentType: ComponentType.Button, time: 60 * 1000 }));
   let settled = false;
 
   collector.on('collect', async i => {
@@ -121,7 +122,7 @@ async function showList(interaction) {
   });
   if (pages.length <= 1) return;
 
-  const collector = reply.createMessageComponentCollector({ componentType: ComponentType.Button, time: 5 * 60 * 1000 });
+  const collector = db.bindEmitter(reply.createMessageComponentCollector({ componentType: ComponentType.Button, time: 5 * 60 * 1000 }));
   collector.on('collect', async i => {
     if (i.user.id !== interaction.user.id) {
       return i.reply({ content: "This isn't your list — run `/faq list` yourself.", flags: EPHEMERAL });
