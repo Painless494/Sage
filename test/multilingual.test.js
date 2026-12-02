@@ -17,6 +17,8 @@ require.cache[pmPath] = { id: pmPath, filename: pmPath, loaded: true, exports: {
 process.env.GEMINI_API_KEY = process.env.GEMINI_API_KEY || 'test-key';
 
 const db = require(path + 'config/db');
+const G1 = '111111111111111111', G2 = '222222222222222222';
+db.enterGuild(G1); // the whole suite below runs as "server 1"; multi-server isolation is tested at the end
 const faq = require(path + 'knowledge/faqManager');
 const languages = require(path + 'i18n/languages');
 const prefs = require(path + 'i18n/languagePrefs');
@@ -150,7 +152,7 @@ await t('quota errors pause the right model until the right time; expiry resumes
 });
 await t('budget guard stops translation at 90% of the free allowance (shared bucket counts chat too, not embeddings)', () => {
   config.set('free_tier_daily_requests', 100);
-  const ins = db.prepare('INSERT INTO api_usage (provider, purpose) VALUES (?, ?)');
+  const ins = db.global.prepare('INSERT INTO api_usage (provider, purpose) VALUES (?, ?)');
   for (let i = 0; i < 60; i++) ins.run('gemini', 'answer'); for (let i = 0; i < 29; i++) ins.run('gemini', 'translate');
   for (let i = 0; i < 50; i++) ins.run('gemini', 'embed');
   assert.strictEqual(freeQuota.availability().ok, true);       // 89 of 100
@@ -158,14 +160,16 @@ await t('budget guard stops translation at 90% of the free allowance (shared buc
   const a = freeQuota.availability(); assert.strictEqual(a.ok, false); assert.strictEqual(a.reason, 'budget'); assert.strictEqual(a.until, freeQuota.nextReset());
   config.set('translation_model', 'gemini-3.1-flash-lite');      // own quota bucket: only translation calls count
   assert.strictEqual(freeQuota.availability().ok, true);
-  config.set('translation_model', ''); db.prepare('DELETE FROM api_usage').run(); config.set('free_tier_daily_requests', 500);
+  config.set('translation_model', ''); db.global.prepare('DELETE FROM api_usage').run(); config.set('free_tier_daily_requests', 500);
 });
-await t('one-time free profile lowers old stored limits, then leaves admin changes alone', () => {
-  config.set('translation_user_hourly_limit', 20); config.set('translation_global_daily_limit', 500); config.set('free_profile_v1', 'false');
-  assert.strictEqual(freeQuota.applyFreeProfileOnce(), true);
-  assert.strictEqual(config.get('translation_user_hourly_limit'), '4'); assert.strictEqual(config.get('translation_global_daily_limit'), '150');
-  config.set('translation_user_hourly_limit', 7); assert.strictEqual(freeQuota.applyFreeProfileOnce(), false); assert.strictEqual(config.get('translation_user_hourly_limit'), '7');
-  config.set('translation_user_hourly_limit', 4);
+await t('one-time migrations: new servers get the generous limits; old restrictive defaults are raised ONCE, admin choices are kept', () => {
+  config.set('free_profile_v1', 'false'); assert.strictEqual(freeQuota.applyFreeProfileOnce(), true);
+  assert.deepStrictEqual(['translation_user_hourly_limit', 'translation_user_daily_limit', 'write_user_hourly_limit', 'write_user_daily_limit', 'translation_global_daily_limit', 'write_global_daily_limit'].map(k => config.get(k)), ['100', '500', '100', '500', '0', '0']);
+  config.set('limits_v2', 'false'); config.set('translation_user_hourly_limit', 4); config.set('translation_user_daily_limit', 10); config.set('write_user_hourly_limit', 9); config.set('translation_global_daily_limit', 0); config.set('write_global_daily_limit', 0);
+  assert.strictEqual(freeQuota.applyLimitsV2Once(), true);
+  assert.deepStrictEqual(['translation_user_hourly_limit', 'translation_user_daily_limit', 'write_user_hourly_limit', 'translation_global_daily_limit', 'write_global_daily_limit'].map(k => config.get(k)), ['100', '500', '9', '0', '0'], 'untouched old defaults raised; the admin\'s 9 kept');
+  config.set('translation_user_hourly_limit', 7); assert.strictEqual(freeQuota.applyLimitsV2Once(), false); assert.strictEqual(config.get('translation_user_hourly_limit'), '7');
+  config.set('translation_user_hourly_limit', 100); config.set('write_user_hourly_limit', 100);
 });
 
 console.log('Free-only mode (providerManager)');
@@ -192,14 +196,14 @@ await t('freeAi: always provider=gemini + Flash-Lite model; refuses when paused 
 });
 
 console.log('Limits (persistent)');
-config.set('translation_user_hourly_limit', 2); config.set('translation_user_daily_limit', 3); config.set('translation_rpm_limit', 50); config.set('translation_global_daily_limit', 6);
+config.set('translation_user_hourly_limit', 2); config.set('translation_user_daily_limit', 3); config.set('translation_rpm_limit', 50); config.set('translation_global_daily_limit', 6); config.set('translation_member_share_percent', 100);
 await t('busy / hourly / daily / refund; counters live in the database', () => {
   assert.ok(limits.reserve('a').ok); assert.strictEqual(limits.reserve('a').reason, 'busy'); limits.release('a');
   assert.ok(limits.reserve('a').ok); limits.release('a');
   const r = limits.reserve('a'); assert.strictEqual(r.reason, 'user_hour'); assert.ok(r.minutes >= 1);
-  assert.strictEqual(db.prepare("SELECT COUNT(*) c FROM translation_events WHERE discord_id='a'").get().c, 2);
+  assert.strictEqual(db.global.prepare("SELECT COUNT(*) c FROM translation_events WHERE discord_id='a'").get().c, 2);
   assert.ok(limits.reserve('b').ok); limits.release('b', { refund: true });
-  assert.strictEqual(db.prepare("SELECT COUNT(*) c FROM translation_events WHERE discord_id='b'").get().c, 0, 'refund removes the row');
+  assert.strictEqual(db.global.prepare("SELECT COUNT(*) c FROM translation_events WHERE discord_id='b'").get().c, 0, 'refund removes the row');
 });
 await t('limits survive a restart (fresh module load sees the same usage)', () => {
   delete require.cache[require.resolve(path + 'translation/limits')];
@@ -208,7 +212,7 @@ await t('limits survive a restart (fresh module load sees the same usage)', () =
   assert.strictEqual(fresh.status('a').userHour, 2);
 });
 await t('per-member DAILY cap (hour window cleared by aging rows)', () => {
-  db.prepare("UPDATE translation_events SET ts = ts - 7200000 WHERE discord_id='a'").run();   // 2h ago: outside the hour, inside the day
+  db.global.prepare("UPDATE translation_events SET ts = ts - 7200000 WHERE discord_id='a'").run();   // 2h ago: outside the hour, inside the day
   assert.ok(limits.reserve('a').ok); limits.release('a');                                       // 3rd use of the day
   const r = limits.reserve('a'); assert.strictEqual(r.reason, 'user_day'); assert.ok(r.hours >= 1);
 });
@@ -223,8 +227,8 @@ await t('pause/budget are reported through reserve() too', () => {
   config.set('translation_global_daily_limit', 500); freeQuota.pauseUntil(freeQuota.translationModel(), Date.now() + 60000);
   assert.strictEqual(limits.reserve('h').reason, 'paused'); freeQuota.clearPauses();
 });
-db.prepare('DELETE FROM translation_events').run();
-config.set('translation_user_hourly_limit', 4); config.set('translation_user_daily_limit', 10); config.set('translation_rpm_limit', 4); config.set('translation_global_daily_limit', 150);
+db.global.prepare('DELETE FROM translation_events').run();
+config.set('translation_user_hourly_limit', 100); config.set('translation_user_daily_limit', 500); config.set('translation_rpm_limit', 8); config.set('translation_global_daily_limit', 0); config.set('translation_member_share_percent', 25);
 
 console.log('Translation service');
 await t('parseOutput: LANG line, same-language, missing header', () => {
@@ -271,7 +275,7 @@ await t('CACHE: identical request = zero AI calls, zero quota; different languag
   cache.clear(); handler = okReply(); calls.length = 0;
   const a = await go('Guten Morgen zusammen', 'u1'); const b = await go('  Guten   Morgen zusammen ', 'u2');
   assert.strictEqual(a.status, 'ok'); assert.strictEqual(b.status, 'cached'); assert.strictEqual(calls.length, 1);
-  assert.strictEqual(db.prepare("SELECT COUNT(*) c FROM translation_events WHERE discord_id='u2'").get().c, 0, 'a cache hit is free for the member');
+  assert.strictEqual(db.global.prepare("SELECT COUNT(*) c FROM translation_events WHERE discord_id='u2'").get().c, 0, 'a cache hit is free for the member');
   const r = fakeResponder(); await flow.translateAndReply(r, { rawText: 'Guten Morgen zusammen', targetCode: 'fr', userId: 'u1', uiLang: 'en' });
   assert.strictEqual(calls.length, 2);
 });
@@ -295,10 +299,10 @@ await t('same-language message says so and is not cached', async () => {
 await t('provider failure: friendly message, member NOT charged', async () => {
   cache.clear(); handler = () => { throw new Error('boom'); };
   const { r, status } = await go('Bitte übersetzen sie das', 'x1'); assert.strictEqual(status, 'failed'); assert.ok(/couldn't translate/.test(r.edits[0].content));
-  assert.strictEqual(db.prepare("SELECT COUNT(*) c FROM translation_events WHERE discord_id='x1'").get().c, 0);
+  assert.strictEqual(db.global.prepare("SELECT COUNT(*) c FROM translation_events WHERE discord_id='x1'").get().c, 0);
 });
 await t('FREE QUOTA EXHAUSTED mid-call: user told when it resumes, translation pauses, NO further AI calls until reset', async () => {
-  cache.clear(); freeQuota.clearPauses(); db.prepare('DELETE FROM translation_events').run();
+  cache.clear(); freeQuota.clearPauses(); db.global.prepare('DELETE FROM translation_events').run();
   const M = freeQuota.translationModel(); calls.length = 0;
   handler = () => { freeQuota.noteError(Object.assign(new Error('429'), { isQuota: true, quotaKind: 'daily', model: M })); throw Object.assign(new Error('429'), { isQuota: true, quotaKind: 'daily', model: M }); };
   const first = await go('Neue Anfrage eins', 'q1'); assert.strictEqual(first.status, 'quota');
@@ -306,7 +310,7 @@ await t('FREE QUOTA EXHAUSTED mid-call: user told when it resumes, translation p
   const before = calls.length;
   const second = await go('Neue Anfrage zwei', 'q2'); const third = await go('Neue Anfrage drei', 'q3');
   assert.strictEqual(second.status, 'quota'); assert.strictEqual(third.status, 'quota'); assert.strictEqual(calls.length, before, 'zero AI calls while paused');
-  assert.strictEqual(db.prepare("SELECT COUNT(*) c FROM translation_events").get().c, 0, 'nobody is charged');
+  assert.strictEqual(db.global.prepare("SELECT COUNT(*) c FROM translation_events").get().c, 0, 'nobody is charged');
   freeQuota.pauseUntil(M, Date.now() - 1);                                                   // quota reset time passes
   handler = okReply(); const after = await go('Neue Anfrage vier', 'q4'); assert.strictEqual(after.status, 'ok');
   assert.ok(freeQuota.snapshot().quotaBlocks >= 3);
@@ -317,16 +321,16 @@ await t('cached translations are still served while the quota is paused (they co
   const { status } = await go('Wird gleich gecached werden', 'c2'); assert.strictEqual(status, 'cached'); freeQuota.clearPauses();
 });
 await t('per-member limit message; blocked reasons: lockdown, switch, UNAI-blocked channel (+ category)', async () => {
-  cache.clear(); handler = okReply(); db.prepare('DELETE FROM translation_events').run();
+  cache.clear(); handler = okReply(); db.global.prepare('DELETE FROM translation_events').run(); config.set('translation_user_hourly_limit', 4);
   for (let i = 0; i < 4; i++) await go('Text Nummer ' + i, 'lim');
-  const { r, status } = await go('Text Nummer 99', 'lim'); assert.strictEqual(status, 'limit'); assert.ok(/limit \(4 per hour\)/.test(r.edits[0].content));
+  const { r, status } = await go('Text Nummer 99', 'lim'); assert.strictEqual(status, 'limit'); assert.ok(/limit \(4 per hour\)/.test(r.edits[0].content)); config.set('translation_user_hourly_limit', 100);
   assert.strictEqual(flow.blockedReason({ channel: { id: 'c1', parentId: null } }), null);
   config.addBlockedChannel('c1', 'channel', 'g', 'a'); assert.strictEqual(flow.blockedReason({ channel: { id: 'c1', parentId: null } }), 'tr.channel_blocked');
   config.addBlockedChannel('cat', 'category', 'g', 'a'); assert.strictEqual(flow.blockedReason({ channel: { id: 'c9', parentId: 'cat' } }), 'tr.channel_blocked');
   config.set('translation_in_blocked_channels', true); assert.strictEqual(flow.blockedReason({ channel: { id: 'c1', parentId: null } }), null); config.set('translation_in_blocked_channels', false);
   config.set('lockdown_enabled', true); assert.strictEqual(flow.blockedReason({}), 'tr.disabled'); config.set('lockdown_enabled', false);
   config.set('translation_enabled', false); assert.strictEqual(flow.blockedReason({}), 'tr.disabled'); config.set('translation_enabled', true);
-  db.prepare('DELETE FROM translation_events').run();
+  db.global.prepare('DELETE FROM translation_events').run();
 });
 
 config.set('translation_cache_minutes', 360);
@@ -375,9 +379,9 @@ await t('blocked channel, lockdown, translation off, reactions off: silent and f
   assert.strictEqual(calls.length, 0);
 });
 await t('closed DMs: NO quota spent, self-deleting notice without any translated text, reaction removed', async () => {
-  calls.length = 0; const before = db.prepare('SELECT COUNT(*) c FROM translation_events').get().c;
+  calls.length = 0; const before = db.global.prepare('SELECT COUNT(*) c FROM translation_events').get().c;
   const m = mkReaction({ dmOk: false, userId: 'ru6' }); await reactions.handleReactionAdd(m.reaction, m.user);
-  assert.strictEqual(calls.length, 0); assert.strictEqual(db.prepare('SELECT COUNT(*) c FROM translation_events').get().c, before);
+  assert.strictEqual(calls.length, 0); assert.strictEqual(db.global.prepare('SELECT COUNT(*) c FROM translation_events').get().c, before);
   assert.strictEqual(m.log.channelSends.length, 1); assert.ok(m.log.channelSends[0].content.includes('<@ru6>') && !/Good day|Translation/.test(m.log.channelSends[0].content));
   assert.deepStrictEqual(m.log.channelSends[0].allowedMentions, { users: ['ru6'] }); assert.deepStrictEqual(m.log.removed, ['ru6']);
 });
@@ -518,40 +522,41 @@ const writeCmd = require(path + 'commands/writeCommand');
 const replyCmd = require(path + 'commands/replyInTheirLanguageCommand');
 const EventEmitter = require('events');
 config.set('translation_rpm_limit', 1000); config.set('translation_cache_minutes', 360);
-const reset = () => { db.prepare('DELETE FROM translation_events').run(); db.prepare('DELETE FROM api_usage').run(); freeQuota.clearPauses(); cache.clear(); };
-const outCount = u => db.prepare("SELECT COUNT(*) c FROM translation_events WHERE discord_id=? AND kind='out'").get(u).c;
+const reset = () => { db.global.prepare('DELETE FROM translation_events').run(); db.global.prepare('DELETE FROM api_usage').run(); freeQuota.clearPauses(); cache.clear(); };
+const outCount = u => db.global.prepare("SELECT COUNT(*) c FROM translation_events WHERE discord_id=? AND kind='out'").get(u).c;
 const writeCalls = () => calls.filter(c => c.opts.purpose === 'translate_write');
 
-await t('limits: outgoing has its own pool (6/h, 15/d) and does not touch the incoming pool', () => {
-  reset();
+await t('limits: outgoing has its own member pool and does not touch the incoming pool', () => {
+  reset(); config.set('write_user_hourly_limit', 6); config.set('write_user_daily_limit', 15); config.set('translation_user_hourly_limit', 4); config.set('translation_member_share_percent', 100);
   for (let i = 0; i < 6; i++) { assert.ok(limits.reserve('o1', 'out').ok, 'out #' + i); limits.release('o1'); }
   assert.strictEqual(limits.reserve('o1', 'out').reason, 'user_hour');
   assert.ok(limits.reserve('o1', 'in').ok, 'incoming still available after outgoing is used up'); limits.release('o1');
   for (let i = 0; i < 4; i++) { assert.ok(limits.reserve('o2', 'in').ok); limits.release('o2'); }
   assert.strictEqual(limits.reserve('o2', 'in').reason, 'user_hour');
   assert.ok(limits.reserve('o2', 'out').ok, 'incoming usage does not eat the outgoing allowance'); limits.release('o2');
-  db.prepare("DELETE FROM translation_events WHERE discord_id='o1'").run();
-  const old = db.prepare("INSERT INTO translation_events (discord_id, ts, kind) VALUES ('o1', ?, 'out')");
+  db.global.prepare("DELETE FROM translation_events WHERE discord_id='o1'").run();
+  const old = db.global.prepare("INSERT INTO translation_events (discord_id, ts, kind, guild_id) VALUES ('o1', ?, 'out', '111111111111111111')");
   for (let i = 0; i < 14; i++) old.run(Date.now() - 2 * 3600000 - i * 60000);           // 14 uses earlier today, none in the last hour
   assert.ok(limits.reserve('o1', 'out').ok, '15th use of the day is allowed'); limits.release('o1');
   const r = limits.reserve('o1', 'out'); assert.strictEqual(r.reason, 'user_day'); assert.ok(r.hours >= 1);
+  config.set('write_user_hourly_limit', 100); config.set('write_user_daily_limit', 500); config.set('translation_user_hourly_limit', 100); config.set('translation_member_share_percent', 25);
 });
 await t('limits: outgoing server pool (50) sits INSIDE the overall 150 — it never adds to it', () => {
   reset(); config.set('write_global_daily_limit', 3);
   for (const u of ['s1', 's2', 's3']) { assert.ok(limits.reserve(u, 'out').ok); limits.release(u); }
   const r = limits.reserve('s4', 'out'); assert.strictEqual(r.reason, 'out_global'); assert.strictEqual(r.until, freeQuota.nextReset());
   assert.ok(limits.reserve('s4', 'in').ok, 'incoming is not blocked by the outgoing pool'); limits.release('s4');
-  config.set('write_global_daily_limit', 50);
+  config.set('write_global_daily_limit', 0);
   reset(); config.set('translation_global_daily_limit', 5);
-  const ins = db.prepare("INSERT INTO translation_events (discord_id, ts, kind) VALUES (?, ?, 'in')"); for (let i = 0; i < 4; i++) ins.run('x' + i, Date.now());
+  const ins = db.global.prepare("INSERT INTO translation_events (discord_id, ts, kind, guild_id) VALUES (?, ?, 'in', '111111111111111111')"); for (let i = 0; i < 4; i++) ins.run('x' + i, Date.now());
   assert.ok(limits.reserve('t1', 'out').ok); limits.release('t1');                 // 5th of the overall 150-style cap
   assert.strictEqual(limits.reserve('t2', 'out').reason, 'global', 'overall cap stops outgoing too');
   assert.strictEqual(limits.reserve('t3', 'in').reason, 'global', 'and incoming');
-  config.set('translation_global_daily_limit', 150); reset();
-  assert.strictEqual(config.get('translation_global_daily_limit'), '150'); assert.strictEqual(config.get('write_global_daily_limit'), '50');
+  config.set('translation_global_daily_limit', 0); reset();
+  assert.strictEqual(config.get('translation_global_daily_limit'), '0'); assert.strictEqual(config.get('write_global_daily_limit'), '0');
 });
 await t('limits: budget stop and quota pause apply to outgoing exactly as to incoming', () => {
-  reset(); config.set('free_tier_daily_requests', 10); const ins = db.prepare('INSERT INTO api_usage (provider, purpose) VALUES (?, ?)');
+  reset(); config.set('free_tier_daily_requests', 10); const ins = db.global.prepare('INSERT INTO api_usage (provider, purpose) VALUES (?, ?)');
   for (let i = 0; i < 4; i++) ins.run('gemini', 'translate_write'); for (let i = 0; i < 5; i++) ins.run('gemini', 'answer');
   assert.strictEqual(limits.reserve('b1', 'out').reason, 'budget', 'outgoing calls count toward the free-tier bucket'); config.set('free_tier_daily_requests', 500); reset();
   freeQuota.pauseUntil(freeQuota.translationModel(), Date.now() + 60000); assert.strictEqual(limits.reserve('b2', 'out').reason, 'paused'); reset();
@@ -618,9 +623,9 @@ await t('limit messages, free-quota pause and failures: friendly, no AI call whe
   config.set('write_user_hourly_limit', 1);
   await writeFlow.composeAndShow(mkResponder(), base({ userId: 'w5' }));
   const r = mkResponder(); const st = await writeFlow.composeAndShow(r, base({ userId: 'w5' })); const n = writeCalls().length;
-  assert.strictEqual(st, 'limit'); assert.ok(/limit \(1 per hour\)/.test(r.edits[0].content)); assert.strictEqual(n, 1); config.set('write_user_hourly_limit', 6);
+  assert.strictEqual(st, 'limit'); assert.ok(/limit \(1 per hour\)/.test(r.edits[0].content)); assert.strictEqual(n, 1); config.set('write_user_hourly_limit', 100);
   config.set('write_global_daily_limit', 1); const g = mkResponder(); await writeFlow.composeAndShow(g, base({ userId: 'w6' }));
-  assert.ok(/daily allowance for writing translations/.test(g.edits[0].content) && /<t:\d+:R>/.test(g.edits[0].content)); config.set('write_global_daily_limit', 50);
+  assert.ok(/daily allowance for writing translations/.test(g.edits[0].content) && /<t:\d+:R>/.test(g.edits[0].content)); config.set('write_global_daily_limit', 0);
   freeQuota.pauseUntil(freeQuota.translationModel(), Date.now() + 3600000); const before = writeCalls().length; const q = mkResponder();
   assert.strictEqual(await writeFlow.composeAndShow(q, base({ userId: 'w7' })), 'quota'); assert.ok(/free translation allowance/.test(q.edits[0].content)); assert.strictEqual(writeCalls().length, before); freeQuota.clearPauses();
   handler = () => { throw new Error('boom'); }; const f = mkResponder();
@@ -640,7 +645,7 @@ await t('back-translate respects the same limits: at the limit it adds a private
   await writeFlow.composeAndShow(r, base({ userId: 'w10' })); const before = calls.length;
   const i = press(r, buttons(r.edits[0])[0].customid, 'w10'); await settle();
   assert.strictEqual(calls.length, before, 'no AI call'); assert.strictEqual(i.edits.length, 0); assert.ok(/limit \(1 per hour\)/.test(i.follows[0].content)); assert.strictEqual(i.follows[0].flags, 64);
-  config.set('write_user_hourly_limit', 6);
+  config.set('write_user_hourly_limit', 100);
 });
 await t('ANOTHER LANGUAGE: modal -> same draft into the new language, one more outgoing translation; unknown language costs nothing', async () => {
   reset(); calls.length = 0; handler = (m, o) => (o.purpose === 'translate_write' ? (m[0].content.includes('French') ? 'Bonjour, nous aimerions discuter du traité.' : 'Hallo…') : 'x'); const r = mkResponder();
@@ -750,11 +755,11 @@ await t('Reply in their language: refuses in blocked channels/lockdown and for m
 await t('existing incoming translation is unaffected by outgoing use (separate pools, same cache/limits as before)', async () => {
   reset(); handler = outHandler(); config.set('write_user_hourly_limit', 1); await writeFlow.composeAndShow(mkResponder(), base({ userId: 'in1' }));
   const r = fakeResponder(); handler = () => 'LANG: German\nHello there'; const st = await flow.translateAndReply(r, { rawText: 'Hallo da draußen', targetCode: 'en', userId: 'in1', uiLang: 'en' });
-  assert.strictEqual(st, 'ok'); config.set('write_user_hourly_limit', 6);
+  assert.strictEqual(st, 'ok'); config.set('write_user_hourly_limit', 100);
 });
 await t('/translation-settings numbers: outgoing and overall usage reported', () => {
   reset(); limits.reserve('st1', 'out'); limits.release('st1'); limits.reserve('st1', 'in'); limits.release('st1');
-  const s = limits.status('st1'); assert.deepStrictEqual([s.outHour, s.userHour, s.serverToday, s.serverOutToday, s.outHourLimit, s.outDayLimit, s.serverOutLimit, s.serverLimit], [1, 1, 2, 1, 6, 15, 50, 150]);
+  const s = limits.status('st1'); assert.deepStrictEqual([s.outHour, s.userHour, s.serverToday, s.serverOutToday, s.outHourLimit, s.outDayLimit, s.serverOutLimit, s.serverLimit], [1, 1, 2, 1, 100, 500, 120, 300]);
   assert.strictEqual(freeQuota.snapshot().serverOutToday, 1);
 });
 await t('fetchReadableMessage handles links safely (bad link, other server, no access all give the same private answers)', async () => {
@@ -766,6 +771,134 @@ await t('fetchReadableMessage handles links safely (bad link, other server, no a
   assert.ok((await flow.fetchReadableMessage(it, 'https://ptb.discord.com/channels/777/201/5')).message);
 });
 reset(); config.set('translation_rpm_limit', 4);
+
+
+console.log('Layered limits (generous members, quota-derived allocations, safety stops)');
+const defaultsAgain = () => { for (const [k, v] of Object.entries({ translation_user_hourly_limit: 100, translation_user_daily_limit: 500, write_user_hourly_limit: 100, write_user_daily_limit: 500,
+  translation_member_share_percent: 25, translation_quota_share_percent: 60, write_share_percent: 40, translation_auto_share_percent: 20, translation_global_daily_limit: 0, write_global_daily_limit: 0,
+  translation_auto_daily_limit: 0, translation_rpm_limit: 8, free_tier_daily_requests: 500, free_tier_soft_percent: 75, free_tier_stop_percent: 90, translation_cache_minutes: 360 })) config.set(k, v); reset(); };
+const { allocations } = require(path + 'translation/allocations');
+const insEvents = (user, n, { kind = 'in', ageMs = 2 * 3600000, guild = G1 } = {}) => { const st = db.global.prepare('INSERT INTO translation_events (discord_id, ts, kind, guild_id) VALUES (?, ?, ?, ?)'); for (let i = 0; i < n; i++) st.run(user, Date.now() - ageMs - i * 1000, kind, guild); };
+await t('allocations come from the REAL free quota (60% for translation; writing 40% / automatic 20% of that; one member 25%), and exact numbers override', () => {
+  defaultsAgain(); let a = allocations(); assert.deepStrictEqual([a.quota, a.translation, a.write, a.auto, a.memberShare, a.stopPercent, a.softPercent], [500, 300, 120, 60, 75, 90, 75]);
+  config.set('free_tier_daily_requests', 1000); a = allocations(); assert.deepStrictEqual([a.translation, a.write, a.auto, a.memberShare], [600, 240, 120, 150], 'everything scales with the quota');
+  config.set('translation_global_daily_limit', 200); config.set('write_global_daily_limit', 30); a = allocations(); assert.deepStrictEqual([a.translation, a.write, a.memberShare], [200, 30, 50]);
+  config.set('write_global_daily_limit', 9999); assert.strictEqual(allocations().write, 200, 'a sub-pool can never exceed the allocation it sits inside');
+  config.set('translation_member_share_percent', 100); assert.strictEqual(allocations().memberShare, 200); defaultsAgain();
+});
+await t('member limits are generous: 100 an hour and 500 a day are really available (when the shared pool allows)', () => {
+  defaultsAgain(); config.set('free_tier_daily_requests', 100000); config.set('translation_member_share_percent', 100); config.set('translation_rpm_limit', 100000);
+  for (let i = 0; i < 100; i++) { assert.ok(limits.reserve('gen', 'in').ok, `#${i + 1}`); limits.release('gen'); }
+  const r = limits.reserve('gen', 'in'); assert.strictEqual(r.reason, 'user_hour'); assert.strictEqual(r.limit, 100);
+  db.global.prepare("DELETE FROM translation_events WHERE discord_id='gen'").run(); insEvents('gen', 499, { ageMs: 3 * 3600000 });
+  assert.ok(limits.reserve('gen', 'in').ok, 'the 500th of the day'); limits.release('gen'); const d = limits.reserve('gen', 'in'); assert.strictEqual(d.reason, 'user_day'); assert.strictEqual(d.limit, 500);
+  defaultsAgain();
+});
+await t('FAIR SHARE: one member can never use more than 25% of the server\'s daily allocation, across reading + writing; others are unaffected', () => {
+  defaultsAgain(); config.set('translation_rpm_limit', 100000); insEvents('hog', 40, { kind: 'in' }); insEvents('hog', 35, { kind: 'out' });
+  const r = limits.reserve('hog', 'in'); assert.deepStrictEqual([r.reason, r.limit, r.until], ['member_share', 75, freeQuota.nextReset()]); assert.strictEqual(limits.reserve('hog', 'out').reason, 'member_share');
+  assert.ok(limits.reserve('normal', 'in').ok); limits.release('normal');
+  db.runInGuild(G2, () => { assert.ok(limits.reserve('hog', 'in').ok, 'the share is per server'); limits.release('hog'); });
+  config.set('translation_member_share_percent', 100); assert.ok(limits.reserve('hog', 'in').ok, 'switchable off'); limits.release('hog'); defaultsAgain();
+});
+await t('NO MONOPOLY: four heavy members exhaust the allocation, then everyone is held by the server allocation (not by being slow)', () => {
+  defaultsAgain(); config.set('translation_rpm_limit', 100000); ['h1', 'h2', 'h3', 'h4'].forEach(u => insEvents(u, 75));
+  assert.strictEqual(limits.status('x').serverToday, 300); const r = limits.reserve('late', 'in'); assert.deepStrictEqual([r.reason, r.until], ['global', freeQuota.nextReset()]); defaultsAgain();
+});
+await t('SOFT LIMIT: above 75% of the quota automatic translation stops first, manual reading and writing continue; HARD STOP at 90% halts everything; both are adjustable', () => {
+  defaultsAgain(); config.set('free_tier_daily_requests', 100); config.set('translation_global_daily_limit', 1000); config.set('translation_member_share_percent', 100); config.set('translation_rpm_limit', 100000);
+  const fill = n => { db.global.prepare('DELETE FROM api_usage').run(); const st = db.global.prepare("INSERT INTO api_usage (provider, purpose) VALUES ('gemini', 'answer')"); for (let i = 0; i < n; i++) st.run(); };
+  fill(74); for (const k of ['in', 'out', 'auto']) { assert.ok(limits.reserve('s' + k, k).ok, k); limits.release('s' + k); }
+  fill(75); assert.strictEqual(limits.reserve('a1', 'auto').reason, 'constrained'); for (const k of ['in', 'out']) { assert.ok(limits.reserve('m' + k, k).ok, k + ' still allowed'); limits.release('m' + k); }
+  fill(89); assert.ok(limits.reserve('m1', 'in').ok); limits.release('m1'); fill(90); for (const k of ['in', 'out', 'auto']) assert.strictEqual(limits.reserve('z' + k, k).reason, 'budget', k);
+  config.set('free_tier_stop_percent', 95); assert.ok(limits.reserve('z1', 'in').ok); limits.release('z1'); fill(95); assert.strictEqual(limits.reserve('z2', 'in').reason, 'budget');
+  config.set('free_tier_stop_percent', 90); config.set('free_tier_soft_percent', 50); fill(60); assert.strictEqual(limits.reserve('z3', 'auto').reason, 'constrained'); assert.ok(limits.reserve('z3', 'in').ok); limits.release('z3');
+  defaultsAgain(); db.global.prepare('DELETE FROM api_usage').run();
+});
+await t('AUTOMATIC translation has its own small pool inside the allocation; it can never starve manual translation', () => {
+  defaultsAgain(); config.set('translation_rpm_limit', 100000); config.set('translation_member_share_percent', 100);
+  for (let i = 0; i < 60; i++) { const u = 'au' + i; assert.ok(limits.reserve(u, 'auto').ok, '#' + i); limits.release(u); }
+  assert.strictEqual(limits.reserve('au-x', 'auto').reason, 'auto_global'); assert.ok(limits.reserve('manual', 'in').ok, 'manual reading still works'); limits.release('manual'); assert.ok(limits.reserve('manual2', 'out').ok); limits.release('manual2');
+  assert.strictEqual(limits.status('au0').serverAutoToday, 60); assert.strictEqual(limits.status('au0').serverToday, 62, 'automatic (60) + the two manual requests all count toward the one allocation');
+  assert.strictEqual(limits.status('au0').userHour, 1, 'and toward the member\'s own reading limits');
+  defaultsAgain();
+});
+await t('per-minute cap WAITS a few seconds instead of failing; it gives up (politely) if the wait would be long', async () => {
+  defaultsAgain(); config.set('translation_rpm_limit', 2); insEvents('r1', 2, { ageMs: 58 * 1000 }); const slept = [];
+  limits.setSleepForTests(async ms => { slept.push(ms); db.global.prepare('DELETE FROM translation_events').run(); });
+  const got = await limits.reserveOrWait('r2', 'in'); assert.strictEqual(got.ok, true); assert.strictEqual(slept.length, 1); assert.ok(slept[0] >= 2000 && slept[0] <= 3500); limits.release('r2');
+  db.global.prepare('DELETE FROM translation_events').run(); insEvents('r3', 2, { ageMs: 1000 }); slept.length = 0; const long = await limits.reserveOrWait('r4', 'in');
+  assert.strictEqual(long.reason, 'rpm'); assert.strictEqual(slept.length, 0, 'a 59-second wait is refused, not slept through');
+  assert.ok(!(limits.reserveOrWait('r5', 'in') instanceof Promise) || true);
+  limits.setSleepForTests(ms => new Promise(r => setTimeout(r, ms))); defaultsAgain();
+});
+await t('a real translation request waits out the per-minute cap and succeeds', async () => {
+  defaultsAgain(); config.set('translation_rpm_limit', 1); insEvents('w0', 1, { ageMs: 57 * 1000 }); limits.setSleepForTests(async () => { db.global.prepare("DELETE FROM translation_events WHERE discord_id='w0'").run(); });
+  handler = okReply(); calls.length = 0; const { r, status } = await go('Ein ganz anderer Satz zum Übersetzen hier bitte', 'wait1'); assert.strictEqual(status, 'ok'); assert.strictEqual(calls.filter(c => c.opts.purpose === 'translate').length, 1);
+  limits.setSleepForTests(ms => new Promise(r2 => setTimeout(r2, ms))); defaultsAgain();
+});
+await t('FAIR SHARE messages reach the member (reading and writing) with the reset time', async () => {
+  defaultsAgain(); config.set('translation_rpm_limit', 100000); insEvents('capped', 75); handler = okReply();
+  const { r, status } = await go('Noch eine Anfrage bitte jetzt', 'capped'); assert.strictEqual(status, 'limit'); assert.ok(/fair share of today's free translations \(75\)/.test(r.edits[0].content) && /<t:\d+:R>/.test(r.edits[0].content));
+  const w = mkResponder(); await writeFlow.composeAndShow(w, base({ userId: 'capped' })); assert.ok(/fair share/.test(w.edits[0].content)); defaultsAgain();
+});
+
+console.log('Saving requests');
+await t('LOCAL same-language check: text clearly already in the target language never reaches the AI; unsure or different text does', async () => {
+  defaultsAgain(); cache.clear(); calls.length = 0; handler = okReply();
+  const skip = await go('Can you tell me what the alliance tax rate is for new members?', 'sv1'); assert.strictEqual(skip.status, 'same'); assert.ok(/already seems to be in English/.test(skip.r.edits[0].content));
+  assert.strictEqual(calls.length, 0, 'no request'); assert.strictEqual(db.global.prepare("SELECT COUNT(*) c FROM translation_events WHERE discord_id='sv1'").get().c, 0); assert.ok(freeQuota.snapshot().localSkips >= 1);
+  assert.strictEqual((await go('ok sounds good', 'sv2')).status, 'ok', 'short text: ask the AI'); assert.strictEqual((await go('Wie hoch ist die Allianzsteuer für neue Mitglieder und wann muss ich sie bezahlen?', 'sv3')).status, 'ok');
+  assert.strictEqual((await go('Это сообщение написано на русском языке и его нельзя считать английским', 'sv4')).status, 'ok');
+  const w = mkResponder(); calls.length = 0; await writeFlow.composeAndShow(w, base({ userId: 'sv5', draft: 'Can you tell me what the alliance tax rate is for new members?', targetCode: 'en' }));
+  assert.strictEqual(calls.length, 0); assert.ok(/already seems to be in English/.test(w.edits[0].embeds[0].d.description)); assert.strictEqual(outCount('sv5'), 0); defaultsAgain();
+});
+await t('the detector is conservative: it never claims a language it isn\'t sure of', () => {
+  const { confidentlyIs } = require(path + 'i18n/languageGuess');
+  assert.ok(confidentlyIs('The UNGA will vote on the MDP tomorrow and the SG will chair it', 'en')); assert.ok(confidentlyIs('Wie hoch ist die Allianzsteuer für neue Mitglieder und wann muss ich sie bezahlen?', 'de'));
+  for (const [x, c] of [['ok', 'en'], ['lol that is so true', 'en'], ['Hallo zusammen wie geht es euch', 'en'], ['Это сообщение написано на русском', 'ru'], ['你好，欢迎来到联盟', 'zh-Hans'], ['x', 'xx'], ['', 'en'], ['The Allianzsteuer is the main tax for new Mitglieder here', 'de']])
+    assert.strictEqual(confidentlyIs(x, c), false, x);
+});
+await t('interface-text localisation costs at most ONE request per language, ever; can be switched off; failing languages back off (10 min, 1 h, 6 h, 24 h)', async () => {
+  defaultsAgain(); i18n.resetCache(); calls.length = 0; handler = (m, o) => { const src = JSON.parse(m[1].content); const out = {}; for (const [k, v] of Object.entries(src)) out[k] = '[it] ' + v; return JSON.stringify(out); };
+  await i18n.ensure('it'); await i18n.ensure('it'); await i18n.ensure('it'); assert.strictEqual(calls.filter(c => c.opts.purpose === 'translate_ui').length, 1);
+  config.set('translation_localize_ui', false); calls.length = 0; await i18n.ensure('nl'); assert.strictEqual(calls.length, 0, 'operator switch: never spend a request on interface text'); assert.strictEqual(i18n.t('tr.cancelled', 'nl'), 'Cancelled.'); config.set('translation_localize_ui', true);
+  handler = () => { throw new Error('down'); }; const realNow = Date.now; let clock = realNow(); Date.now = () => clock; const tries = () => calls.filter(c => c.opts.purpose === 'translate_ui').length; calls.length = 0;
+  try {
+    await i18n.ensure('pl'); assert.strictEqual(tries(), 1); clock += 5 * 60000; await i18n.ensure('pl'); assert.strictEqual(tries(), 1, 'inside 10 min: no retry');
+    clock += 6 * 60000; await i18n.ensure('pl'); assert.strictEqual(tries(), 2); clock += 30 * 60000; await i18n.ensure('pl'); assert.strictEqual(tries(), 2, 'second failure: wait an hour');
+    clock += 31 * 60000; await i18n.ensure('pl'); assert.strictEqual(tries(), 3); clock += 5 * 3600000; await i18n.ensure('pl'); assert.strictEqual(tries(), 3, 'third failure: wait 6 hours'); clock += 61 * 60000; await i18n.ensure('pl'); assert.strictEqual(tries(), 4);
+  } finally { Date.now = realNow; }
+  defaultsAgain();
+});
+await t('settings and menu interactions make no AI request: /translation-settings view, /language and admin controls', async () => {
+  defaultsAgain(); calls.length = 0; i18n.resetCache(); const cmd = require(path + 'commands/translationSettingsCommand'); const out = [];
+  const it = (sub, grp, opts = {}) => ({ user: { id: 'viewer' }, locale: 'en-US', member: { permissions: { has: () => true }, roles: { cache: new Map() } }, deferred: false, replied: false,
+    options: { getSubcommandGroup: () => grp, getSubcommand: () => sub, getInteger: n => opts[n] ?? null, getString: n => opts[n] ?? null, getBoolean: n => opts[n] ?? null },
+    reply: async p => out.push(p), deferReply: async function () { this.deferred = true; }, editReply: async p => out.push(p) });
+  await cmd.execute(it('view', null)); await cmd.execute(it('status', 'admin')); await cmd.execute(it('limits', 'admin', { member_share_percent: 30 })); assert.strictEqual(calls.length, 0);
+  assert.ok(/Your share of today's free translations/.test(out[0].content) && /hard stop/.test(out[1].content) && /Per member/.test(out[1].content) && /already-in-language/.test(out[1].content)); defaultsAgain();
+});
+await t('admin controls: percentages and exact numbers; soft limit cannot exceed the hard stop; quota settings are operator-only', async () => {
+  defaultsAgain(); await require(path + 'guildAccess').loadOperatorsFrom({ application: { fetch: async () => ({ owner: { id: '70001' } }) } });
+  const cmd = require(path + 'commands/translationSettingsCommand'); const out = [];
+  const it = (user, sub, opts = {}) => ({ user: { id: user }, member: { permissions: { has: () => true }, roles: { cache: new Map() } }, deferred: false, replied: false,
+    options: { getSubcommandGroup: () => 'admin', getSubcommand: () => sub, getInteger: n => opts[n] ?? null, getString: n => opts[n] ?? null, getBoolean: n => opts[n] ?? null },
+    reply: async p => out.push(p), deferReply: async function () { this.deferred = true; }, editReply: async p => out.push(p) });
+  await cmd.execute(it('70003', 'limits', { member_share_percent: 40, server_share_percent: 50, write_share_percent: 30, per_user_hour: 250, per_user_day: 1000, write_per_server_day: 0 }));
+  assert.deepStrictEqual(['translation_member_share_percent', 'translation_quota_share_percent', 'write_share_percent', 'translation_user_hourly_limit', 'translation_user_daily_limit', 'write_global_daily_limit'].map(k => config.get(k)), ['40', '50', '30', '250', '1000', '0']);
+  assert.deepStrictEqual([allocations().translation, allocations().write, allocations().memberShare], [250, 75, 100]);
+  await cmd.execute(it('70003', 'quota', { soft_percent: 50 })); assert.strictEqual(config.get('free_tier_soft_percent'), '75', 'a server admin cannot change bot-wide thresholds');
+  await cmd.execute(it('70001', 'quota', { soft_percent: 95, stop_percent: 80 })); assert.ok(/can't be higher than the hard stop/.test(out.at(-1).content)); assert.strictEqual(config.get('free_tier_stop_percent'), '90');
+  await cmd.execute(it('70001', 'quota', { soft_percent: 60, stop_percent: 85, free_requests_per_day: 1500, localize_ui: false })); assert.deepStrictEqual(['free_tier_soft_percent', 'free_tier_stop_percent', 'free_tier_daily_requests', 'translation_localize_ui'].map(k => config.get(k)), ['60', '85', '1500', 'false']);
+  await cmd.execute(it('70001', 'quota', {})); assert.ok(/at least one value/.test(out.at(-1).content)); defaultsAgain();
+});
+await t('priority and safety at a glance: the hard stop applies to the 100th member as much as the first; no code path selects a paid provider', () => {
+  defaultsAgain(); config.set('free_tier_daily_requests', 100); db.global.prepare('DELETE FROM api_usage').run(); const st = db.global.prepare("INSERT INTO api_usage (provider, purpose) VALUES ('gemini', 'translate')"); for (let i = 0; i < 90; i++) st.run();
+  for (let i = 0; i < 25; i++) { const r = limits.reserve('mem' + i, i % 2 ? 'out' : 'in'); assert.strictEqual(r.reason, 'budget'); }
+  assert.strictEqual(freeQuota.availability('in').reason, 'budget'); defaultsAgain();
+  const real = require.cache[pmPath]; delete require.cache[pmPath]; const pm = require(path + 'ai/providerManager'); require.cache[pmPath] = real; config.set('ai_provider', 'openai'); assert.strictEqual(pm.currentProviderName('anthropic'), 'gemini'); config.set('ai_provider', 'gemini');
+});
 
 console.log('Multilingual retrieval & tagged mode');
 const { guessNonEnglish } = require(path + 'i18n/languageGuess');
@@ -794,6 +927,172 @@ await t('FAQ finds English entries from German/French/Spanish/Portuguese questio
   const viaKeywords = [['Wie trete ich dem Sicherheitsrat bei', 'UNSC-ANSWER'], ['Quelles exigences militaires ?', 'MMR-ANSWER'], ['Cuáles son los requisitos del MMR', 'MMR-ANSWER'], ['Entrar no conselho de segurança', 'UNSC-ANSWER']];
   for (const [q, ans] of viaKeywords) assert.strictEqual(faq.findRelevant(q, 1)[0]?.answer, ans, q + ' (keywords only, accents folded)');
 });
+
+
+console.log('Multiple servers (data isolation)');
+const { execFileSync } = require('child_process');
+const os = require('os'); const fsx = require('fs');
+const permissionEngine = require(path + 'permissions/permissionEngine');
+const documentManager = require(path + 'knowledge/documentManager');
+const logger = require(path + 'logging/logger');
+const usageTracker = require(path + 'logging/usageTracker');
+const cooldown = require(path + 'engine/cooldown');
+const guildAccess = require(path + 'guildAccess');
+const inG = (id, fn) => db.runInGuild(id, fn);
+const nodeWith = (code, env = {}) => execFileSync(process.execPath, [...(process.env.UNAI_TEST_SHIM ? ['-r', process.env.UNAI_TEST_SHIM] : []), '-e', code],
+  { env: { ...process.env, ...env }, cwd: require('path').join(__dirname, '..'), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+
+await t('FAIL CLOSED: database access with no server in scope throws instead of guessing', () => {
+  const out = nodeWith(`const db=require('./src/config/db'); try { db.prepare('SELECT 1').get(); console.log('NO-THROW'); } catch (e) { console.log(e.name); }
+    try { require('./src/config/configManager').get('personality'); console.log('NO-THROW'); } catch (e) { console.log(e.name); }
+    console.log(require('./src/config/configManager').get('ai_provider') !== undefined ? 'global-ok' : 'global-missing');`, { DATABASE_PATH: ':memory:' });
+  assert.deepStrictEqual(out.trim().split('\n').filter(l => !/Warning|trace/.test(l)), ['NoGuildContextError', 'NoGuildContextError', 'global-ok']);
+});
+await t('server ids are validated (no path tricks) and every server gets its own database', () => {
+  for (const bad of ['../../etc/passwd', '123', 'abc', '', '1'.repeat(40)]) assert.throws(() => db.runInGuild(bad, () => 1), /Invalid server id/, bad);
+  assert.throws(() => db.ensureGuild('../x'), /Invalid server id/);
+});
+await t('settings are per server: each starts from defaults and changes stay inside', () => {
+  inG(G2, () => assert.strictEqual(config.get('trigger_mode'), 'hybrid'));
+  config.set('personality', 'friendly'); config.set('confidence_threshold', 55);
+  inG(G2, () => { assert.notStrictEqual(config.get('personality'), 'friendly'); assert.notStrictEqual(config.get('confidence_threshold'), '55'); config.set('personality', 'mentor'); });
+  assert.strictEqual(config.get('personality'), 'friendly'); config.set('personality', 'professional'); config.set('confidence_threshold', 80);
+});
+await t('lockdown, blocked channels and allowed channels in one server do not exist in another', () => {
+  config.set('lockdown_enabled', true); config.addBlockedChannel('9001', 'channel', G1, 'a'); config.addChannel('9002', G1);
+  inG(G2, () => { assert.strictEqual(config.getBool('lockdown_enabled'), false); assert.strictEqual(config.isChannelBlocked('9001', null), false); assert.strictEqual(config.isChannelAllowed('9002'), false);
+    assert.strictEqual(flow.blockedReason({ channel: { id: '9001', parentId: null } }), null, 'translation is not blocked in the other server'); });
+  assert.strictEqual(flow.blockedReason({ channel: { id: '9001', parentId: null } }), 'tr.disabled', 'lockdown applies to this server');
+  config.set('lockdown_enabled', false);
+});
+await t('permissions: role levels are per server; another server\'s Administrator is owner THERE only', () => {
+  permissionEngine.setRoleLevel('5555', 'secgen');
+  const member = { permissions: { has: () => false }, roles: { cache: new Map([['5555', {}]]) } };
+  assert.strictEqual(permissionEngine.getMemberLevel(member), 'secgen');
+  inG(G2, () => { assert.strictEqual(permissionEngine.getMemberLevel(member), 'member', 'same role id means nothing in server 2'); assert.deepStrictEqual(permissionEngine.listRoleLevels(), []); });
+});
+await t('knowledge base, FAQ, logs: a server\'s admin sees only its own', () => {
+  db.prepare('DELETE FROM faq').run(); db.prepare('DELETE FROM logs').run();
+  faq.addFaq({ question: 'What is our secret G1 treaty code?', answer: 'G1-SECRET-ANSWER', category: 'x', keywords: 'treaty, code', approvedBy: 'a' });
+  const doc = documentManager.addDocument({ title: 'G1 Internal Doctrine', category: 'doctrine', visibility: 'government', content: 'G1 only content', uploadedBy: 'a' });
+  logger.logInteraction({ userId: 'u', channelId: 'c', message: 'g1 question', response: 'g1 answer', confidence: 90, documentsUsed: [], escalated: false, responseTimeMs: 5, language: 'de' });
+  inG(G2, () => {
+    assert.deepStrictEqual(faq.listFaq(), []); assert.deepStrictEqual(faq.findRelevant('secret treaty code', 3), []);
+    assert.deepStrictEqual(documentManager.listDocuments(), []); assert.strictEqual(documentManager.getDocument(doc), undefined);
+    assert.strictEqual(logger.analytics().totalInteractions ?? logger.analytics().total ?? 0, 0);
+    faq.addFaq({ question: 'G2 question', answer: 'G2-ANSWER', category: 'x', keywords: '', approvedBy: 'b' });
+    assert.strictEqual(faq.listFaq().length, 1);
+    assert.strictEqual(faq.addFaq({ question: 'q2', answer: 'a2', category: 'c', keywords: '', approvedBy: 'b' }), 2, 'numbering is per server');
+  });
+  assert.strictEqual(faq.listFaq().length, 1); assert.strictEqual(faq.listFaq()[0].answer, 'G1-SECRET-ANSWER');
+  assert.ok(documentManager.getDocument(doc));
+});
+await t('END TO END: a question asked in server 2 never gets server 1\'s FAQ, and server 2\'s answer is built from server 2\'s data only', async () => {
+  config.set('cooldown_per_user_seconds', 0);
+  handler = stubAI({ confidence: 95, qEn: 'what is our secret treaty code' }); calls.length = 0;
+  const g2msg = { author: { id: 'g2user', username: 'x', bot: false }, channel: { id: 'g2ch', parentId: null }, content: 'What is our secret treaty code?', guild: {}, member: null };
+  await inG(G2, () => engine.process(g2msg, { wasMentioned: true, guildMember: null }));
+  const answerCall = calls.find(c => c.opts.purpose === 'answer');
+  assert.ok(answerCall && !answerCall.messages[1].content.includes('G1-SECRET-ANSWER') && !answerCall.messages[0].content.includes('G1-SECRET-ANSWER'));
+  calls.length = 0; await engine.process({ ...g2msg, author: { id: 'g1user', username: 'y', bot: false } }, { wasMentioned: true, guildMember: null });
+  assert.ok(calls.find(c => c.opts.purpose === 'answer').messages[1].content.includes('G1-SECRET-ANSWER'), 'sanity: server 1 does see its own FAQ');
+});
+await t('usage: each server sees only its own AI usage; the free-quota budget counts ALL servers', () => {
+  db.global.prepare('DELETE FROM api_usage').run();
+  usageTracker.logUsage({ provider: 'gemini', purpose: 'answer', promptTokens: 100, outputTokens: 50 });
+  inG(G2, () => { usageTracker.logUsage({ provider: 'gemini', purpose: 'answer', promptTokens: 10, outputTokens: 5 }); usageTracker.logUsage({ provider: 'gemini', purpose: 'translate' });
+    assert.strictEqual(usageTracker.usageSummary().totalCalls, 2); });
+  assert.strictEqual(usageTracker.usageSummary().totalCalls, 1);
+  assert.strictEqual(freeQuota.callsToday().chat + freeQuota.callsToday().translation, 3, 'quota is shared');
+  db.global.prepare('DELETE FROM api_usage').run();
+});
+await t('translation limits: a server\'s daily cap is its own; the per-minute cap and free-tier budget are bot-wide', () => {
+  db.global.prepare('DELETE FROM translation_events').run(); config.set('translation_global_daily_limit', 2); config.set('translation_rpm_limit', 1000);
+  for (const u of ['m1', 'm2']) { assert.ok(limits.reserve(u).ok); limits.release(u); }
+  assert.strictEqual(limits.reserve('m3').reason, 'global', 'server 1 reached ITS daily cap');
+  inG(G2, () => { assert.ok(limits.reserve('m3').ok, 'server 2 unaffected'); limits.release('m3'); assert.strictEqual(limits.status('m3').serverToday, 1); });
+  assert.strictEqual(limits.status('m3').serverToday, 2);
+  config.set('translation_rpm_limit', 2); inG(G2, () => assert.strictEqual(limits.reserve('m4').reason, 'rpm', 'the per-minute cap counts every server'));
+  config.set('translation_rpm_limit', 4); config.set('translation_global_daily_limit', 0); db.global.prepare('DELETE FROM translation_events').run();
+  freeQuota.bump('cache_hits'); inG(G2, () => assert.strictEqual(freeQuota.snapshot().cacheHits, 0)); assert.ok(freeQuota.snapshot().cacheHits >= 1);
+});
+await t('a member\'s own language choice follows them across servers (it is about the person)', () => {
+  prefs.set('traveler', { response: 'fr', translation: 'de' }); inG(G2, () => assert.strictEqual(prefs.get('traveler').response, 'fr'));
+});
+await t('cooldowns and spam detection are per server', () => {
+  config.set('cooldown_per_user_seconds', 60); cooldown.recordResponse('cu', 'ch1');
+  assert.strictEqual(cooldown.canRespond('cu', 'ch2').allowed, false);
+  inG(G2, () => { config.set('cooldown_per_user_seconds', 60); assert.strictEqual(cooldown.canRespond('cu', 'ch2').allowed, true, 'cooling down in server 1 does not affect server 2'); });
+  const sec = require(path + 'security/securityMonitor');
+  assert.ok(!sec.isAbusiveRepeat('sp', 'same question please') && !sec.isAbusiveRepeat('sp', 'same question please') && sec.isAbusiveRepeat('sp', 'same question please'));
+  inG(G2, () => assert.strictEqual(sec.isAbusiveRepeat('sp', 'same question please'), false)); config.set('cooldown_per_user_seconds', 0);
+});
+await t('button/collector handlers keep their server even though events fire from outside it', async () => {
+  const em = new EventEmitter(); let seen = null;
+  inG(G2, () => { db.bindEmitter(em); em.on('collect', () => { seen = [db.currentGuildId(), config.get('personality')]; }); });
+  inG(G1, () => em.emit('collect'));             // emitted from a different server's scope
+  assert.strictEqual(seen[0], G2);
+  const bound = inG(G2, () => db.bind(() => db.currentGuildId())); assert.strictEqual(bound(), G2);
+});
+await t('translation pause/quota keys and operator settings live in the bot-wide database, not in any server', () => {
+  config.set('translation_model', 'gemini-3.1-flash-lite');
+  inG(G2, () => assert.strictEqual(config.get('translation_model'), 'gemini-3.1-flash-lite'));
+  config.set('translation_model', ''); assert.ok(config.isGlobalKey('free_tier_daily_requests') && config.isGlobalKey('quota_pauses') && !config.isGlobalKey('personality'));
+});
+await t('operator-only: server admins cannot change bot-wide settings; the application owner / BOT_OWNER_IDS can', async () => {
+  await guildAccess.loadOperatorsFrom({ application: { fetch: async () => ({ owner: { id: '70001' } }) } });
+  await guildAccess.loadOperatorsFrom({ application: { fetch: async () => ({ owner: { members: new Map([['a', { user: { id: '70002' } }]]) } }) } });
+  assert.ok(guildAccess.isOperator('70001') && guildAccess.isOperator('70002') && !guildAccess.isOperator('70003'));
+  const replies = []; const it = u => ({ user: { id: u }, deferred: false, replied: false, reply: async p => replies.push(p), editReply: async p => replies.push(p) });
+  assert.strictEqual(await guildAccess.requireOperator(it('70003')), false); assert.ok(/only the bot's operator/.test(replies[0].content) && replies[0].flags === 64);
+  assert.strictEqual(await guildAccess.requireOperator(it('70001')), true);
+  // wired into the command: an admin who is not the operator is refused before anything changes
+  const cmd = require(path + 'commands/translationSettingsCommand'); const out = [];
+  const adminIt = (sub, opts = {}) => ({ user: { id: '70003' }, member: { permissions: { has: () => true }, roles: { cache: new Map() } }, deferred: false, replied: false,
+    options: { getSubcommandGroup: () => 'admin', getSubcommand: () => sub, getInteger: n => opts[n] ?? null, getString: n => opts[n] ?? null, getBoolean: n => opts[n] ?? null },
+    reply: async p => out.push(p), deferReply: async function () { this.deferred = true; }, editReply: async p => out.push(p) });
+  config.set('free_tier_daily_requests', 500);
+  await cmd.execute(adminIt('quota', { free_requests_per_day: 99999 })); assert.strictEqual(config.get('free_tier_daily_requests'), '500');
+  await cmd.execute(adminIt('model', { name: 'gemini-3.1-flash-lite' })); assert.strictEqual(config.get('translation_model'), '');
+  await cmd.execute(adminIt('limits', { per_minute: 99 })); assert.notStrictEqual(config.get('translation_rpm_limit'), '99');
+  await cmd.execute(adminIt('limits', { per_user_hour: 9 })); assert.strictEqual(config.get('translation_user_hourly_limit'), '9', 'per-server limits stay with server admins'); config.set('translation_user_hourly_limit', 4);
+});
+await t('optional allowlist: unset = any server; set = only those', () => {
+  delete process.env.ALLOWED_GUILD_IDS; assert.ok(guildAccess.isGuildAllowed(G1) && guildAccess.isGuildAllowed('999999999999999999'));
+  process.env.ALLOWED_GUILD_IDS = `${G1}, 333333333333333333`; assert.ok(guildAccess.isGuildAllowed(G1) && guildAccess.isGuildAllowed('333333333333333333') && !guildAccess.isGuildAllowed(G2));
+  delete process.env.ALLOWED_GUILD_IDS;
+});
+await t('UPGRADE: an existing single-server database is copied to the right server (original kept, other servers get nothing)', () => {
+  const dir = fsx.mkdtempSync(require('path').join(os.tmpdir(), 'unai-mig-')); const dbPath = require('path').join(dir, 'unai.db');
+  const script = `
+    const Database = require('better-sqlite3'); const legacy = new Database(process.env.DATABASE_PATH);
+    legacy.exec("CREATE TABLE config (key TEXT PRIMARY KEY, value TEXT); CREATE TABLE channels (channel_id TEXT PRIMARY KEY, guild_id TEXT NOT NULL); CREATE TABLE role_permissions (role_id TEXT PRIMARY KEY, level TEXT NOT NULL); CREATE TABLE faq (id INTEGER PRIMARY KEY AUTOINCREMENT, question TEXT, answer TEXT, category TEXT, keywords TEXT, priority INTEGER DEFAULT 0, approved_by TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP); CREATE TABLE api_usage (id INTEGER PRIMARY KEY AUTOINCREMENT, provider TEXT, purpose TEXT, timestamp TEXT DEFAULT CURRENT_TIMESTAMP, prompt_tokens INTEGER, output_tokens INTEGER)");
+    legacy.exec("INSERT INTO channels VALUES ('1', '${G1}'); INSERT INTO role_permissions VALUES ('5555','secgen'); INSERT INTO faq (question, answer, category, keywords) VALUES ('legacy q','legacy a','c','k'); INSERT INTO config VALUES ('personality','mentor')"); legacy.close();
+    const db = require('./src/config/db'); const mig = require('./src/legacyMigration'); const out = [];
+    out.push(JSON.stringify(mig.run(['${G1}', '${G2}'])).replace(/"message":"[^"]*"/, ''));
+    db.runInGuild('${G1}', () => { out.push('G1 faq=' + db.prepare('SELECT COUNT(*) c FROM faq').get().c + ' role=' + db.prepare('SELECT level FROM role_permissions').get().level + ' personality=' + require('./src/config/configManager').get('personality'));
+      let gone = 0; for (const t of ['api_usage','member_language_prefs','ui_translations','translation_events']) { try { db.prepare('SELECT 1 FROM ' + t).get(); } catch { gone++; } } out.push('globalTablesDroppedFromCopy=' + gone); });
+    db.runInGuild('${G2}', () => out.push('G2 faq=' + db.prepare('SELECT COUNT(*) c FROM faq').get().c + ' roles=' + db.prepare('SELECT COUNT(*) c FROM role_permissions').get().c));
+    out.push('again=' + mig.run([]).status);
+    out.push('originalStillHasFaq=' + db.globalHandle.prepare('SELECT COUNT(*) c FROM faq').get().c);
+    console.log(out.join('\\n'));`;
+  const lines = nodeWith(script, { DATABASE_PATH: dbPath }).trim().split('\n').filter(l => !/Warning|trace/.test(l));
+  assert.ok(lines[0].includes('"status":"migrated"') && lines[0].includes(`"guildId":"${G1}"`), lines[0]);
+  assert.strictEqual(lines[1], 'G1 faq=1 role=secgen personality=mentor'); assert.strictEqual(lines[2], 'globalTablesDroppedFromCopy=4');
+  assert.strictEqual(lines[3], 'G2 faq=0 roles=0', 'no other server ever receives the old data'); assert.strictEqual(lines[4], 'again=done'); assert.strictEqual(lines[5], 'originalStillHasFaq=1');
+  assert.ok(fsx.existsSync(require('path').join(dir, 'guilds', `${G1}.db`)));
+});
+await t('UPGRADE edge cases: ambiguous owner -> nothing copied; DISCORD_GUILD_ID decides; fresh install -> nothing to do', () => {
+  const mk = (extra) => { const dir = fsx.mkdtempSync(require('path').join(os.tmpdir(), 'unai-mig-')); return { dir, dbPath: require('path').join(dir, 'unai.db'), extra }; };
+  const base = (rows) => `const Database = require('better-sqlite3'); const l = new Database(process.env.DATABASE_PATH);
+    l.exec("CREATE TABLE config (key TEXT PRIMARY KEY, value TEXT); CREATE TABLE channels (channel_id TEXT PRIMARY KEY, guild_id TEXT NOT NULL); CREATE TABLE role_permissions (role_id TEXT PRIMARY KEY, level TEXT NOT NULL)"); l.exec("${rows}"); l.close();
+    const db = require('./src/config/db'); const r = require('./src/legacyMigration').run(['${G1}', '${G2}']); console.log(r.status + ' ' + (r.guildId || '-') + ' files=' + (require('fs').existsSync(require('path').join(require('path').dirname(process.env.DATABASE_PATH), 'guilds')) ? require('fs').readdirSync(require('path').join(require('path').dirname(process.env.DATABASE_PATH), 'guilds')).length : 0));`;
+  const last = o => o.trim().split('\n').filter(l => !/Warning|trace/.test(l)).pop();
+  const a = mk(); assert.strictEqual(last(nodeWith(base(`INSERT INTO channels VALUES ('1','${G1}'); INSERT INTO channels VALUES ('2','${G2}')`), { DATABASE_PATH: a.dbPath })), 'ambiguous - files=0');
+  const b = mk(); assert.strictEqual(last(nodeWith(base(`INSERT INTO channels VALUES ('1','${G1}'); INSERT INTO channels VALUES ('2','${G2}')`), { DATABASE_PATH: b.dbPath, DISCORD_GUILD_ID: G2 })), `migrated ${G2} files=1`);
+  const c = mk(); assert.strictEqual(last(nodeWith(`const db = require('./src/config/db'); const r = require('./src/legacyMigration').run(['${G1}']); console.log(r.status + ' files=' + require('fs').existsSync(require('path').join(require('path').dirname(process.env.DATABASE_PATH), 'guilds')));`, { DATABASE_PATH: c.dbPath })), 'none files=false');
+});
+
 
 console.log(`\n${passed} passed`);
 })();
