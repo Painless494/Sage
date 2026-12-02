@@ -9,8 +9,9 @@
     "start": "node src/index.js",
     "deploy-commands": "node src/deploy-commands.js",
     "list-gemini-models": "node src/list-gemini-models.js",
-    "test": "node test/multilingual.test.js",
-    "test:live": "node scripts/live-translation-check.js"
+    "test": "node test/multilingual.test.js && node test/engagement.test.js",
+    "test:live": "node scripts/live-translation-check.js",
+    "test:engagement": "node test/engagement.test.js"
   },
   "dependencies": {
     "@google/genai": "^2.13.0",

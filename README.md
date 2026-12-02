@@ -183,6 +183,8 @@ Your bot is now running 24/7. Railway restarts it automatically if it crashes (`
 | `/faq clear` | Wipe the entire FAQ (confirmation button; numbering restarts at 1) |
 | `/language language:German applies_to:both\|responses\|translations` | Members: choose the language UNAI answers in and/or translates into (`Auto-detect` matches what you write) |
 | Apps → **Translate Message** | Long-press / right-click any message: private translation, only you see it |
+| `/joke` `/fact` `/word` `/brain` `/trivia` `/leaderboard` | Engagement features for members (no AI) |
+| `/engage …` | Admin panel: setup, per-activity switches, channels, schedules, content and scores |
 | `/write language:German tone:Formal` | Write in your own language; get a natural translation to copy and send (private form + private result; language is remembered) |
 | Apps → **Reply in their language** | Long-press a message, type your reply in your language, get it translated using their message as context |
 | 🌐 reaction | React to any message: translation arrives by DM, your reaction is removed |
@@ -194,9 +196,17 @@ Your bot is now running 24/7. Railway restarts it automatically if it crashes (`
 | `/review recent` / `/review inspect` / `/review rate` | Review past AI responses, in summary or full detail |
 | `/review security` | View logged prompt-injection attempts, denied permissions, and spam patterns |
 
+### Engagement (jokes, brain challenge, facts, word of the day, trivia)
+
+A zero-AI module: every activity is local content, scheduling and scoring, so it keeps working when the AI quota is used up. Everything is off until an admin runs `/engage setup`; each activity then has its own switch. Setup, commands, anti-spam rules, content management and limits: [`docs/ENGAGEMENT.md`](docs/ENGAGEMENT.md). `npm run test:engagement` runs its checks.
+
+### Multiple servers
+
+UNAI can be invited to any number of Discord servers. Each server has its own, fully separate database (settings, roles, knowledge base, FAQ, logs…), the bot-wide AI settings are operator-only, and an existing single-server install upgrades itself (its data is copied to its server). Details, controls (`ALLOWED_GUILD_IDS`, `BOT_OWNER_IDS`) and caveats: [`docs/MULTI_SERVER.md`](docs/MULTI_SERVER.md). **For multiple servers, leave `DISCORD_GUILD_ID` unset** so slash commands register globally.
+
 ### Multilingual support & translation
 
-UNAI answers members in their own language and offers private, on-demand message translation. Architecture and limitations: [`docs/MULTILINGUAL.md`](docs/MULTILINGUAL.md). Free-only guarantee, limits and quota protection: [`docs/FREE_TIER.md`](docs/FREE_TIER.md). Server test steps: [`docs/LIVE_TEST_CHECKLIST.md`](docs/LIVE_TEST_CHECKLIST.md). Proposed catch-up translation (not built): [`docs/CONVERSATION_TRANSLATION_ASSESSMENT.md`](docs/CONVERSATION_TRANSLATION_ASSESSMENT.md). **Use a Gemini key from a Google project with no billing account.**
+UNAI answers members in their own language and offers private, on-demand message translation. Architecture and limitations: [`docs/MULTILINGUAL.md`](docs/MULTILINGUAL.md). Free-only guarantee and quota protection: [`docs/FREE_TIER.md`](docs/FREE_TIER.md). Every translation limit and how the free quota is shared: [`docs/TRANSLATION_LIMITS.md`](docs/TRANSLATION_LIMITS.md). Server test steps: [`docs/LIVE_TEST_CHECKLIST.md`](docs/LIVE_TEST_CHECKLIST.md). Proposed catch-up translation (not built): [`docs/CONVERSATION_TRANSLATION_ASSESSMENT.md`](docs/CONVERSATION_TRANSLATION_ASSESSMENT.md). **Use a Gemini key from a Google project with no billing account.**
 
 After updating, just run `npm start`: it installs any changed dependencies (`prestart` → `scripts/ensure-deps.js`) and the bot registers its own commands on startup (skipped when unchanged; set `AUTO_REGISTER_COMMANDS=false` to opt out). On Railway the build already runs `npm install` on every deploy. `npm run deploy-commands` still works as a manual force. No new Discord permissions or intents are needed. `npm test` runs the automated checks.
 

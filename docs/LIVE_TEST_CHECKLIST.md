@@ -44,6 +44,38 @@ I could not run these myself: my build environment has no Discord connection or 
 - [ ] Limits: `admin limits write_per_hour:1`, then write twice: second is refused with minutes remaining; reading translations still work. Restore afterwards.
 - [ ] A blacklisted channel and lockdown both refuse `/write` and the Reply menu.
 
+## H. Multiple servers (use a second, throw-away test server)
+- [ ] Startup log shows each server it is in; `DISCORD_GUILD_ID` is unset (or you see the warning).
+- [ ] Upgrade only: the log says your existing data was copied to your main server, and `/faq list`, `/knowledge list` there still show everything.
+- [ ] Invite the bot to the test server. Commands appear there (global registration can take up to an hour).
+- [ ] In the test server `/faq list` and `/knowledge list` are **empty**, `/ai status`-style settings are defaults; ask UNAI something only your main server's FAQ answers: it must NOT use it.
+- [ ] Add an FAQ and a blocked channel in the test server: nothing changes in the main server, and vice versa. Lockdown in one server doesn't affect the other.
+- [ ] As an Administrator of the test server (not the operator): `/ai provider`, `/translation-settings admin quota|model|resume` are refused; `/translation-settings admin limits per_user_hour:…` works.
+- [ ] `/translation-settings admin status` in each server shows only that server's translation numbers; the free-quota meter is shared.
+- [ ] Your own `/language` choice applies in both servers. A 🌐 reaction and Apps → Translate Message work in both.
+- [ ] If you set `ALLOWED_GUILD_IDS` without the test server and re-invite: the bot leaves.
+
+## I. Engagement module (no AI)
+- [ ] `/engage setup channel:#test timezone:<yours>` then `/engage status`: module on, every activity still off.
+- [ ] `/engage toggle` each activity on in turn and use `/engage post feature:…`: a joke, fact, word, challenge each appear in the channel with no pings. Run `/engage post feature:TUN Trivia`: it says there is nothing to post until you add questions.
+- [ ] Add a trivia question with `/engage content add feature:TUN Trivia` (use a real, verified one) and answer it with `/trivia` on mobile: buttons work, result is private, explanation and context show, the question is not asked again.
+- [ ] Brain Challenge: answer correctly (check +points and first-solver bonus), answer wrongly (attempts counted), try again quickly ("slow down"), have a second member answer. `/engage reveal`: the post is edited with the solution and solvers.
+- [ ] Restart the bot, then press a button on an older challenge post: it still works.
+- [ ] `/leaderboard` for today / this week / this month / all time and `share:true` (cooldown message if repeated quickly).
+- [ ] `/engage pause`: nothing posts; `/joke` still works. `/engage resume`.
+- [ ] Anti-spam: set `max_posts_per_day` to 1 and `min_gap_minutes` to 5 with two activities due: only one posts. Set quiet hours around now: nothing posts. Restore.
+- [ ] `/engage content export`, edit, `import` (use `docs/engagement-content-template.json`: entries flagged `_example` are skipped).
+- [ ] Run `/ai disable` or leave GEMINI_API_KEY empty on a test run: all of the above still works.
+- [ ] A blacklisted channel and lockdown: commands refuse, nothing is posted there.
+
+## E0. Generous limits and the safety stops (after the limits update)
+- [ ] `/translation-settings view` shows 100/hour and 500/24 h for reading and writing, plus "Your share of today's free translations".
+- [ ] `/translation-settings admin status` shows the quota meter with the soft limit and hard stop, this server's allocation (300 by default), and "requests avoided".
+- [ ] Translate the same message twice, and translate an English message into English: both show up under "requests avoided" and cost nothing.
+- [ ] Fire a burst of translations quickly: some wait a few seconds, none fail with a "busy" message.
+- [ ] Lower the fair share (`limits member_share_percent:2`) and use it up: the message explains the fair share and when it resets; another member is unaffected. Restore it.
+- [ ] As the operator, `quota stop_percent:50 soft_percent:40` with real usage above that: translation reports the hard stop and resumes time. Restore 90 / 75.
+
 ## E. Limits and free-quota protection
 - [ ] `/translation-settings admin limits per_user_hour:1`, then translate twice: second is refused with minutes remaining. Restart the bot: still refused.
 - [ ] `/translation-settings admin quota free_requests_per_day:10`, translate ~9 different texts: translation stops with "free translation allowance has been reached … resumes <time>" and no more AI calls happen. Reset your values afterwards.

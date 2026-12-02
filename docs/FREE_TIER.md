@@ -25,25 +25,26 @@ Google's terms say that once a billing account is activated, all use of that pro
 - Flash-Lite models currently have the most generous free daily quota (reported around 500 requests/day and 10–15 requests/minute); newer full Flash models are far lower (reported around 20/day). Check your own limits on Google's rate-limit page in AI Studio, then tell UNAI: `/translation-settings admin quota free_requests_per_day:<number>`.
 - Chat (classifier + answers) and translation share one quota when they use the same model. If your key has a second Flash-Lite model with its own free quota, `/translation-settings admin model name:<id>` gives translation a separate bucket so it can never starve chat. UNAI pauses itself if that model turns out to have no free quota.
 
-## Defaults (sized for ~500 free requests/day)
+## Limits
 
-| Limit | Default | Change with |
-|---|---|---|
-| Reading, per member | 4 / hour, 10 / 24 h | `admin limits` |
-| Writing (`/write`, Reply in their language, Back-translate), per member | 6 / hour, 15 / 24 h | `admin limits write_per_hour/write_per_day` |
-| Writing, whole server | 50 / day — **inside** the overall 150, never on top | `admin limits write_per_server_day` |
-| Whole server, all translation kinds together | 150 / day (Pacific day), 4 / minute | `admin limits` |
-| Length | 1,500 characters per request | `admin limits max_chars` |
-| Free allowance assumed | 500 requests / day | `admin quota` |
-| Cache | 6 hours, memory only | config `translation_cache_minutes` |
+The full, current list of every limit, what restricts members versus what protects the quota, and the recommended settings are in **`docs/TRANSLATION_LIMITS.md`**. In brief (sized for ~500 free requests a day):
 
-All counters are stored in the database (member ID + timestamp, never text), so restarting the bot doesn't reset anyone's limit. Installs from before this version are moved to these values once, at first start.
+| Limit | Default |
+|---|---|
+| Per member (reading and writing, each) | 100 / hour, 500 / 24 h: generous guardrails |
+| Fair share per member | 25% of the server's daily allocation |
+| Server allocation | 60% of the free quota (the rest stays for chat); writing 40% and automatic 20% of that, inside it |
+| Per minute, whole bot | 8 (extra requests wait instead of failing) |
+| Soft limit / hard stop | 75% / 90% of the quota |
+| Length | 1,500 characters per request |
+
+All counters are stored in the database (member ID, time, kind, server; never text), so restarting the bot doesn't reset anyone's limit.
 
 ## Saving requests
 
 - One short prompt (about 300 tokens) instead of a long one, and the model answers "LANG: x" only when text is already in the target language.
 - **Cache:** the same text into the same language costs nothing the second time (and costs the member nothing). If several people ask for the same message at once, they share a single call.
-- Apps → Translate Message, 🌐 reactions and `/translate` all go through the same code, so they share limits and cache.
+- Apps → Translate Message, 🌐 reactions and `/translate` all go through the same code, so they share limits and cache. Text that is clearly already in the target language is skipped locally, with no request at all.
 - A fresh language costs one extra request, once, to translate UNAI's button/notice wording.
 - Very long messages are cut at 1,500 characters rather than burning quota.
 
@@ -66,3 +67,7 @@ All counters are stored in the database (member ID + timestamp, never text), so 
 ## Writing translations (outgoing) and the limits
 
 `/write` and Apps → Reply in their language have their own allowance so they can't use up what reading translations need, and the overall caps still apply: reading and writing together can never exceed 150/day, and the 90% free-quota stop and quota pause stop writing exactly as they stop reading. Back-translate is a separate, explicit request that counts as one more writing translation. Drafts are never cached and never truncated (a too-long draft is refused), and are kept in memory only while the result's buttons are active (5 minutes). When any allowance is reached, the feature stops until that limit resets, and the member is told when.
+
+## Several servers share one free quota
+
+When UNAI is in more than one server, every server draws on the same Gemini free quota. Each server keeps its own translation caps and usage view; the per-minute cap, the 90% budget stop and the quota pause are bot-wide, and the quota settings (`quota`, `model`, `resume`, `limits per_minute`) can only be changed by the bot operator. See `docs/MULTI_SERVER.md`.

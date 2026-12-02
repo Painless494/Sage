@@ -89,7 +89,7 @@ $0 by design. The only budget is requests per day on the free tier; see `docs/FR
 - Replies in a channel are public and in the asker's language by design; other members may not read it. They can use Translate Message on UNAI's reply.
 - Escalation posts to the government channel are unchanged (the original question, as written).
 - All translation limits are stored in the database and survive restarts.
-- Verified with 90 automated checks using stubbed AI and a stand-in database. Live Discord and live Gemini testing is yours to run: `docs/LIVE_TEST_CHECKLIST.md` and `npm run test:live`.
+- Verified with 107 automated checks using stubbed AI and a stand-in database. Live Discord and live Gemini testing is yours to run: `docs/LIVE_TEST_CHECKLIST.md` and `npm run test:live`.
 
 ## 9. Files
 

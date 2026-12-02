@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "note": "Template for /engage content import. Every entry below is flagged \"_example\" and will be SKIPPED until you delete that flag. Replace the placeholder text with real, verified content. Nothing here is a fact about TUN: you must supply and vouch for it.",
+  "items": [
+    {
+      "_example": true,
+      "feature": "trivia",
+      "category": "constitution",
+      "difficulty": "medium",
+      "question": "REPLACE: Which body does the current constitution give responsibility for X?",
+      "choices": ["REPLACE: the correct answer (always first)", "REPLACE: wrong option", "REPLACE: wrong option"],
+      "explanation": "REPLACE: one or two sentences, ideally citing the article or resolution.",
+      "context": "REPLACE: e.g. 'As of the current constitution' or 'Historical: founding era (no longer in force)'"
+    },
+    {
+      "_example": true,
+      "feature": "trivia",
+      "category": "history",
+      "difficulty": "easy",
+      "question": "REPLACE: A written-answer question about TUN history?",
+      "answers": ["REPLACE: accepted answer", "REPLACE: another accepted spelling"],
+      "explanation": "REPLACE: why this is the answer.",
+      "context": "REPLACE: Historical: <period>"
+    },
+    {
+      "_example": true,
+      "feature": "challenge",
+      "category": "pnw",
+      "difficulty": "medium",
+      "question": "REPLACE: A Politics & War question that is true under the CURRENT game rules?",
+      "answers": ["REPLACE"],
+      "explanation": "REPLACE"
+    },
+    { "_example": true, "feature": "joke", "category": "alliance", "text": "REPLACE: an original alliance joke." },
+    { "_example": true, "feature": "fact", "category": "history", "text": "REPLACE: a verifiable fact.", "note": "REPLACE: your source" },
+    { "_example": true, "feature": "word", "category": "diplomacy", "word": "REPLACE", "pos": "noun", "pron": "REPLACE", "definition": "REPLACE", "example": "REPLACE" }
+  ]
+}
