@@ -198,7 +198,7 @@ Your bot is now running 24/7. Railway restarts it automatically if it crashes (`
 
 ### Engagement (jokes, brain challenge, facts, word of the day, trivia)
 
-A zero-AI module: every activity is local content, scheduling and scoring, so it keeps working when the AI quota is used up. Everything is off until an admin runs `/engage setup`; each activity then has its own switch. Setup, commands, anti-spam rules, content management and limits: [`docs/ENGAGEMENT.md`](docs/ENGAGEMENT.md). `npm run test:engagement` runs its checks.
+A zero-AI module: every activity is local content, scheduling and scoring, so it keeps working when the AI quota is used up. Everything is off until an admin runs `/engage setup`; each activity then has its own switch. Setup, commands, anti-spam rules, content management and limits: [`docs/ENGAGEMENT.md`](docs/ENGAGEMENT.md). Building TUN-specific content from your own documents (sources, statuses, daily re-checking): [`docs/ENGAGEMENT_CONTENT_REVIEW.md`](docs/ENGAGEMENT_CONTENT_REVIEW.md). `npm run test:engagement` runs its checks.
 
 ### Multiple servers
 

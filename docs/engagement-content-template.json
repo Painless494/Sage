@@ -1,38 +1,102 @@
 {
   "version": 1,
-  "note": "Template for /engage content import. Every entry below is flagged \"_example\" and will be SKIPPED until you delete that flag. Replace the placeholder text with real, verified content. Nothing here is a fact about TUN: you must supply and vouch for it.",
+  "note": "Template for /engage content import. Every entry below is flagged \"_example\" and will be SKIPPED until you delete that flag. Replace the REPLACE text with real, verified content from your own documents. Nothing here is a fact about TUN: you must supply and vouch for it. Every fact and trivia question needs a \"source\" and a \"status\": current (in force now), event (something that took place), historical (how things used to be), superseded (replaced by a later version) or proposed (never formally adopted). Better still: use /engage content draft to build items straight from your knowledge-base documents.",
   "items": [
+    {
+      "_example": true,
+      "feature": "fact",
+      "category": "tun",
+      "status": "event",
+      "as_of": "REPLACE: e.g. 2026-01",
+      "source": "REPLACE: Document title, section, version",
+      "text": "REPLACE: one verifiable fact about TUN, worded so it cannot be mistaken for current policy if it is history.",
+      "enabled": false
+    },
+    {
+      "_example": true,
+      "feature": "fact",
+      "category": "constitution",
+      "status": "current",
+      "as_of": "REPLACE: e.g. v3.1",
+      "source": "REPLACE: Constitution, Art. X §Y, vZ",
+      "text": "REPLACE: a provision that is in force today.",
+      "enabled": false
+    },
+    {
+      "_example": true,
+      "feature": "fact",
+      "category": "constitution",
+      "status": "superseded",
+      "as_of": "REPLACE: the version it applied to",
+      "source": "REPLACE: Constitution (older version), Art. X §Y",
+      "text": "REPLACE: Under an earlier version of the constitution, ... (this was later replaced).",
+      "enabled": false
+    },
+    {
+      "_example": true,
+      "feature": "fact",
+      "category": "history",
+      "status": "proposed",
+      "source": "REPLACE: where the proposal is recorded",
+      "text": "REPLACE: A proposal to ... was put forward but never formally adopted.",
+      "enabled": false
+    },
     {
       "_example": true,
       "feature": "trivia",
       "category": "constitution",
       "difficulty": "medium",
+      "status": "current",
+      "as_of": "REPLACE",
+      "source": "REPLACE: Constitution, Art. X §Y, vZ",
       "question": "REPLACE: Which body does the current constitution give responsibility for X?",
-      "choices": ["REPLACE: the correct answer (always first)", "REPLACE: wrong option", "REPLACE: wrong option"],
-      "explanation": "REPLACE: one or two sentences, ideally citing the article or resolution.",
-      "context": "REPLACE: e.g. 'As of the current constitution' or 'Historical: founding era (no longer in force)'"
+      "choices": [
+        "REPLACE: the correct answer (always first)",
+        "REPLACE: wrong option A",
+        "REPLACE: wrong option B"
+      ],
+      "explanation": "REPLACE: one or two sentences."
     },
     {
       "_example": true,
       "feature": "trivia",
       "category": "history",
       "difficulty": "easy",
+      "status": "event",
+      "source": "REPLACE",
       "question": "REPLACE: A written-answer question about TUN history?",
-      "answers": ["REPLACE: accepted answer", "REPLACE: another accepted spelling"],
-      "explanation": "REPLACE: why this is the answer.",
-      "context": "REPLACE: Historical: <period>"
+      "answers": [
+        "REPLACE: accepted answer",
+        "REPLACE: another accepted spelling"
+      ],
+      "explanation": "REPLACE: why this is the answer."
     },
     {
       "_example": true,
       "feature": "challenge",
-      "category": "pnw",
+      "category": "governance",
       "difficulty": "medium",
-      "question": "REPLACE: A Politics & War question that is true under the CURRENT game rules?",
-      "answers": ["REPLACE"],
+      "question": "REPLACE: A (clearly hypothetical) governance or strategy puzzle whose answer follows from the puzzle alone?",
+      "answers": [
+        "REPLACE"
+      ],
       "explanation": "REPLACE"
     },
-    { "_example": true, "feature": "joke", "category": "alliance", "text": "REPLACE: an original alliance joke." },
-    { "_example": true, "feature": "fact", "category": "history", "text": "REPLACE: a verifiable fact.", "note": "REPLACE: your source" },
-    { "_example": true, "feature": "word", "category": "diplomacy", "word": "REPLACE", "pos": "noun", "pron": "REPLACE", "definition": "REPLACE", "example": "REPLACE" }
+    {
+      "_example": true,
+      "feature": "joke",
+      "category": "tun",
+      "text": "REPLACE: an original, friendly alliance joke."
+    },
+    {
+      "_example": true,
+      "feature": "word",
+      "category": "administrative",
+      "word": "REPLACE",
+      "pos": "noun",
+      "pron": "REPLACE",
+      "definition": "REPLACE",
+      "example": "REPLACE"
+    }
   ]
 }

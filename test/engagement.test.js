@@ -81,7 +81,7 @@ console.log('Built-in content');
 await t('every built-in item is valid; ids are unique; sizes are sizeable', () => {
   const keys = new Set();
   for (const f of store.FEATURES) for (const it of store.BUILTIN[f]) {
-    const v = store.validate(f, { ...it.data, category: it.category }); assert.ok(v.ok, `${it.key}: ${v.error}`); assert.ok(!keys.has(it.key)); keys.add(it.key);
+    const v = store.validate(f, { status: 'current', ...it.data, category: it.category }); assert.ok(v.ok, `${it.key}: ${v.error}`); assert.ok(!keys.has(it.key)); keys.add(it.key);
     assert.ok(store.CATEGORIES[f].includes(it.category), `${it.key} category ${it.category}`);
   }
   assert.ok(store.BUILTIN.joke.length >= 60 && store.BUILTIN.challenge.length >= 60 && store.BUILTIN.fact.length >= 50 && store.BUILTIN.word.length >= 40);
@@ -90,7 +90,8 @@ await t('no duplicate jokes, questions, facts or words; every category is repres
   for (const [f, get] of [['joke', d => d.text], ['challenge', d => d.question], ['fact', d => d.text], ['word', d => d.word]]) {
     const seen = new Set(); for (const it of store.BUILTIN[f]) { const k = get(it.data).toLowerCase(); assert.ok(!seen.has(k), `${f} duplicate: ${k}`); seen.add(k); }
   }
-  for (const f of ['joke', 'fact', 'word']) for (const c of store.CATEGORIES[f]) assert.ok(store.BUILTIN[f].some(i => i.category === c), `${f}/${c} has no items`);
+  const ownOnly = ['tun', 'constitution', 'institutions', 'treaties', 'military_standards', 'economy', 'policy']; // categories reserved for the server's own, document-based facts
+  for (const f of ['joke', 'fact', 'word']) for (const c of store.CATEGORIES[f].filter(c => f !== 'fact' || !ownOnly.includes(c))) assert.ok(store.BUILTIN[f].some(i => i.category === c), `${f}/${c} has no items`);
   for (const c of ['logic', 'riddle', 'math', 'lateral', 'history', 'geography', 'science', 'strategy', 'general'].filter(c => c !== 'general')) assert.ok(store.BUILTIN.challenge.some(i => i.category === c), c);
 });
 await t('challenge answers are self-consistent: typed answers match themselves; choices are 2-5 distinct; explanations exist; difficulty valid', () => {
@@ -161,14 +162,14 @@ await t('custom content: add / edit / switch / remove for every feature, with st
   resetGuild();
   const ok = (f, x) => { const r = store.addCustom(f, x, 'admin'); assert.ok(r.ok, JSON.stringify(r)); return r.key; };
   const jk = ok('joke', { text: 'A test joke about quorums.', category: 'Diplomacy' });
-  ok('fact', { text: 'A verified test fact about something.', category: 'history', note: 'src' });
+  ok('fact', { text: 'A verified test fact about something.', category: 'history', source: 'Test document §1', status: 'event' });
   ok('word', { word: 'quorum', pos: 'noun', definition: 'A minimum number present.', example: 'We had a quorum.', category: 'political' });
-  const tk = ok('trivia', { question: 'Which institution handles X?', answers: 'The Assembly\nAssembly', explanation: 'Because.', difficulty: 'easy', category: 'institutions', context: 'As of the current constitution' });
+  const tk = ok('trivia', { question: 'Which institution handles X?', answers: 'The Assembly\nAssembly', explanation: 'Because.', difficulty: 'easy', category: 'institutions', context: 'As of the current constitution', source: 'Constitution Art. 2', status: 'current' });
   const ck = ok('challenge', { question: 'Pick the right one?', choices: 'Right\nWrong\nAlso wrong', difficulty: 'medium', category: 'logic' });
   assert.strictEqual(store.pool('trivia').length, 1); assert.strictEqual(store.getByKey(tk).data.context, 'As of the current constitution');
   for (const bad of [{ feature: 'joke', x: { text: 'x' } }, { feature: 'trivia', x: { question: 'A long enough question?' } }, { feature: 'trivia', x: { question: 'A long enough question?', choices: 'only one' } },
     { feature: 'trivia', x: { question: 'A long enough question?', choices: 'a\nA' } }, { feature: 'challenge', x: { question: 'A long enough question?', answers: 'x', difficulty: 'impossible' } },
-    { feature: 'joke', x: { text: 'A fine joke here.', category: 'Bad Cat!' } }, { feature: 'word', x: { word: 'a', definition: 'b' } }, { feature: 'nope', x: {} }])
+    { feature: 'joke', x: { text: 'A fine joke here.', category: 'Bad Cat!' } }, { feature: 'fact', x: { text: 'A long enough verifiable fact.', status: 'current' } }, { feature: 'fact', x: { text: 'A long enough verifiable fact.', source: 'Doc §1' } }, { feature: 'fact', x: { text: 'A long enough verifiable fact.', source: 'Doc §1', status: 'rumoured' } }, { feature: 'trivia', x: { question: 'A long enough question?', answers: 'a', status: 'current' } }, { feature: 'word', x: { word: 'a', definition: 'b' } }, { feature: 'nope', x: {} }])
     assert.ok(!store.addCustom(bad.feature, bad.x, 'a').ok, JSON.stringify(bad));
   assert.ok(store.updateCustom(Number(jk.slice(2)), { text: 'An edited joke text here.', category: 'tech' }).ok); assert.strictEqual(store.getByKey(jk).category, 'tech');
   assert.ok(store.setEnabled(jk, false)); assert.ok(!store.pool('joke').some(i => i.key === jk));
@@ -177,7 +178,7 @@ await t('custom content: add / edit / switch / remove for every feature, with st
 });
 await t('export/import round-trips; example and invalid entries are skipped and reported; size is capped', () => {
   resetGuild(); store.addCustom('joke', { text: 'Roundtrip joke number one.', category: 'tech' }, 'a'); const ex = store.exportCustom(); assert.strictEqual(ex.items.length, 1);
-  resetGuild(); const r = store.importItems({ items: [...ex.items, { _example: true, feature: 'joke', text: 'EXAMPLE joke text here' }, { feature: 'fact', text: 'short' }, null, { feature: 'trivia', question: 'Imported question text?', answers: ['yes'], category: 'tun', difficulty: 'hard', context: 'Historical: founding era', enabled: false }] }, 'a');
+  resetGuild(); const r = store.importItems({ items: [...ex.items, { _example: true, feature: 'joke', text: 'EXAMPLE joke text here' }, { feature: 'fact', text: 'short' }, null, { feature: 'trivia', question: 'Imported question text?', answers: ['yes'], category: 'tun', difficulty: 'hard', context: 'Historical: founding era', source: 'Doc A', status: 'historical', enabled: false }] }, 'a');
   assert.strictEqual(r.added, 2); assert.strictEqual(r.skipped.length, 3); assert.strictEqual(store.pool('trivia').length, 0, 'imported as switched off'); assert.strictEqual(store.counts('trivia').custom, 1);
   assert.ok(!store.importItems({ items: new Array(501).fill({}) }, 'a').ok); assert.ok(!store.importItems({ nope: 1 }, 'a').ok);
 });
@@ -224,7 +225,7 @@ await t('a closed, revealed, expired or missing question cannot be answered; rev
 });
 await t('personal trivia: only the owner may answer; each question pays once EVER; daily cap limits points; replays pay nothing', () => {
   resetGuild(); set('engage_trivia_daily_cap', 4);
-  const mk = n => store.getByKey(store.addCustom('trivia', { question: `Trivia question number ${n}?`, answers: [`ans${n}`], difficulty: 'medium', category: 'tun', context: 'Current' }, 'a').key);
+  const mk = n => store.getByKey(store.addCustom('trivia', { question: `Trivia question number ${n}?`, answers: [`ans${n}`], difficulty: 'medium', category: 'tun', context: 'Current', source: 'Doc', status: 'current' }, 'a').key);
   const q1 = mk(1), q2 = mk(2), q3 = mk(3);
   const e1 = play.openEvent({ feature: 'trivia', item: q1, kind: 'personal', ownerId: 'P', now: T0 });
   assert.strictEqual(play.submitAnswer({ eventId: e1.id, userId: 'thief', text: 'ans1', now: T0 + 1 }).status, 'not_owner');
@@ -390,7 +391,7 @@ await t('forged, stale or malformed button ids do nothing harmful; bots are igno
 });
 await t('/trivia: friendly message when no TUN questions exist; otherwise a private question; solved ones aren\'t repeated; "Another question" works', async () => {
   enableAll(); let i = mkInteraction({ userId: 'tv' }); await cmds.trivia.execute(i); assert.ok(/no trivia questions yet/.test(text(i)) && i.replies[0].flags === 64);
-  for (let n = 1; n <= 3; n++) store.addCustom('trivia', { question: `TUN trivia question ${n}, what is it?`, choices: [`right${n}`, `wrong${n}a`, `wrong${n}b`], difficulty: 'easy', category: 'tun', context: 'Current constitution', explanation: `Because ${n}.` }, 'a');
+  for (let n = 1; n <= 3; n++) store.addCustom('trivia', { question: `TUN trivia question ${n}, what is it?`, choices: [`right${n}`, `wrong${n}a`, `wrong${n}b`], difficulty: 'easy', category: 'tun', context: 'Current constitution', explanation: `Because ${n}.`, source: 'Constitution', status: 'current' }, 'a');
   const solvedKeys = new Set();
   for (let n = 0; n < 3; n++) {
     i = mkInteraction({ userId: 'tv' }); await cmds.trivia.execute(i); assert.strictEqual(i.replies[0].flags, 64); const btn = i.replies[0].components[0].d.components[0].d.customid; const id = Number(btn.split(':')[2]); const ev = state.getEvent(id);
@@ -443,13 +444,13 @@ await t('manual post and reveal: post now (respecting open questions); reveal en
   i = await adminCmd('post', { feature: 'joke' }, { guild: mkGuild({}) }); assert.ok(/missing|set/.test(text(i)));
 });
 await t('content: add via form, list, view, edit, switch, remove — all server-side validated', async () => {
-  resetGuild(); let i = admin('add', { feature: 'trivia' }, { group: 'content', modal: { question: 'When was the alliance founded?', answers: 'TBD\nplaceholder', explanation: 'Historical record.', meta: 'tun | hard | Historical: founding', choices: '' } }); await cmds.engage.execute(i);
-  assert.strictEqual(i.modals.length, 1); assert.ok(/Added \*\*trivia\*\* item `c:1`/.test(i.submitted.replies[0].content)); assert.strictEqual(store.getByKey('c:1').data.context, 'Historical: founding'); assert.strictEqual(store.getByKey('c:1').category, 'tun');
+  resetGuild(); let i = admin('add', { feature: 'trivia' }, { group: 'content', modal: { question: 'When was the alliance founded?', answers: 'TBD\nplaceholder', explanation: 'Historical record.', meta: 'tun | hard | historical | 2026-01', source: 'Founding charter, §1' } }); await cmds.engage.execute(i);
+  assert.strictEqual(i.modals.length, 1); assert.ok(/Added \*\*trivia\*\* item `c:1`/.test(i.submitted.replies[0].content)); assert.deepStrictEqual([store.getByKey('c:1').data.status, store.getByKey('c:1').data.as_of, store.getByKey('c:1').data.source, store.getByKey('c:1').category], ['historical', '2026-01', 'Founding charter, §1', 'tun']);
   i = admin('add', { feature: 'joke' }, { group: 'content', modal: { text: 'x', category: '' } }); await cmds.engage.execute(i); assert.ok(/Could not add it/.test(i.submitted.replies[0].content));
   i = admin('add', { feature: 'word' }, { group: 'content', modal: { word: 'quorum', posPron: 'noun | KWOR-um', definition: 'Minimum present.', example: 'We had a quorum.', category: 'political' } }); await cmds.engage.execute(i); assert.strictEqual(store.getByKey('c:2').data.pron, 'KWOR-um');
   i = admin('list', { feature: 'trivia' }, { group: 'content' }); await cmds.engage.execute(i); assert.ok(/yours: 1/.test(text(i)) && /c:1/.test(text(i)));
-  i = admin('view', { key: 'c:1' }, { group: 'content' }); await cmds.engage.execute(i); assert.ok(/context:\*\* Historical: founding/.test(text(i))); i = admin('view', { key: 'b:joke:j001' }, { group: 'content' }); await cmds.engage.execute(i); assert.ok(/builtin/.test(text(i)));
-  i = admin('edit', { id: 1 }, { group: 'content', modal: { question: 'When was the alliance founded (edited)?', answers: 'x', explanation: 'e', meta: 'tun | easy | Current', choices: '' } }); await cmds.engage.execute(i); assert.ok(/Updated `c:1`/.test(i.submitted.replies[0].content)); assert.strictEqual(store.getByKey('c:1').data.difficulty, 'easy');
+  i = admin('view', { key: 'c:1' }, { group: 'content' }); await cmds.engage.execute(i); assert.ok(/status:\*\* historical/.test(text(i)) && /source:\*\* Founding charter/.test(text(i))); i = admin('view', { key: 'b:joke:j001' }, { group: 'content' }); await cmds.engage.execute(i); assert.ok(/builtin/.test(text(i)));
+  i = admin('edit', { id: 1 }, { group: 'content', modal: { question: 'When was the alliance founded (edited)?', answers: 'x', explanation: 'e', meta: 'tun | easy | current | v2', source: 'Charter v2' } }); await cmds.engage.execute(i); assert.ok(/Updated `c:1`/.test(i.submitted.replies[0].content)); assert.strictEqual(store.getByKey('c:1').data.difficulty, 'easy');
   i = admin('edit', { id: 99 }, { group: 'content' }); await cmds.engage.execute(i); assert.ok(/No custom item/.test(text(i)));
   i = admin('switch', { key: 'b:joke:j001', enabled: false }, { group: 'content' }); await cmds.engage.execute(i); assert.ok(/now \*\*off\*\*/.test(text(i))); i = admin('switch', { key: 'zzz', enabled: false }, { group: 'content' }); await cmds.engage.execute(i); assert.ok(/No item/.test(text(i)));
   i = admin('remove', { id: 2 }, { group: 'content' }); await cmds.engage.execute(i); assert.ok(/Deleted/.test(text(i)));
@@ -457,7 +458,7 @@ await t('content: add via form, list, view, edit, switch, remove — all server-
 await t('content export (file) and import (file download is stubbed): imported items join the pools', async () => {
   resetGuild(); store.addCustom('joke', { text: 'Exportable joke for the test.', category: 'tech' }, 'a');
   let i = admin('export', {}, { group: 'content' }); await cmds.engage.execute(i); assert.ok(/unai-engagement-content\.json/.test(JSON.stringify(i.replies[0].files[0])) || i.replies[0].files.length === 1);
-  const payload = JSON.stringify({ items: [{ feature: 'trivia', question: 'Imported TUN question here?', answers: ['yes'], category: 'tun', difficulty: 'easy', context: 'Current' }, { _example: true, feature: 'joke', text: 'EXAMPLE ENTRY' }] });
+  const payload = JSON.stringify({ items: [{ feature: 'trivia', question: 'Imported TUN question here?', answers: ['yes'], category: 'tun', difficulty: 'easy', context: 'Current', source: 'Doc B', status: 'current' }, { _example: true, feature: 'joke', text: 'EXAMPLE ENTRY' }] });
   const realFetch = global.fetch; global.fetch = async () => ({ ok: true, text: async () => payload });
   try {
     i = admin('import', { file: { url: 'https://cdn.example/x.json', size: payload.length } }, { group: 'content' }); await cmds.engage.execute(i); assert.ok(/Imported \*\*1\*\*/.test(text(i)) && /Skipped 1/.test(text(i))); assert.strictEqual(store.pool('trivia').length, 1);
@@ -473,6 +474,217 @@ await t('scores: adjust (with a negative fix) and reset behind a confirmation bu
   const press = (id, uid) => { const b = { customId: id, user: { id: uid }, updates: [], replies: [], update: async p => b.updates.push(p), reply: async p => b.replies.push(p) }; col.emit('collect', b); return b; };
   const stranger = press('unai_eng_yes', 'intruder'); await new Promise(r => setTimeout(r, 5)); assert.ok(/belongs to someone else/.test(stranger.replies[0].content)); assert.strictEqual(state.leaderboard({ board: 'trivia' }).length, 1);
   const yes = press('unai_eng_yes', i.user.id); await new Promise(r => setTimeout(r, 5)); assert.ok(/Removed \d+ score/.test(yes.updates[0].content)); assert.strictEqual(state.leaderboard({ board: 'all' }).length, 0);
+});
+
+
+console.log('TUN content from your documents: provenance, status, extraction, audit');
+const extractor = require(path + 'engagement/extractor');
+const forms = require(path + 'engagement/contentForms');
+const { EventEmitter } = require('events');
+const addDoc = ({ title, content, visibility = 'members_only', status = 'approved', version = '1.0' }) =>
+  Number(db.prepare("INSERT INTO documents (title, category, visibility, status, version, content) VALUES (?, 'constitution', ?, ?, ?, ?)").run(title, visibility, status, version, content).lastInsertRowid);
+const addVersion = (docId, version, content) => db.prepare('INSERT INTO document_versions (document_id, version, content) VALUES (?, ?, ?)').run(docId, version, content);
+const wipeDocs = () => { db.prepare('DELETE FROM document_versions').run(); db.prepare('DELETE FROM documents').run(); };
+// A FICTIONAL document used only by the tests; nothing here is about TUN.
+const SAMPLE = `CONSTITUTION OF THE EXAMPLE UNION
+Table of Contents
+Article IV — The Secretary-General
+The Secretary-General shall be elected by the Assembly for a term of six months.
+The Secretary-General is responsible for representing the Union in foreign affairs and for signing treaties
+approved by the Council.
+- A candidate must have been a member for at least 90 days.
+Is this a question about the term of the Secretary-General?
+Article V — Amendments
+This constitution was ratified on 3 March 2021 and amended in 2023.
+Amendments require a two-thirds majority of the Assembly.
+click here https://example.com/constitution for more information about the constitution and its history
+Short.
+`;
+const TERM = 'The Secretary-General shall be elected by the Assembly for a term of six months.';
+
+await t('extractor proposes fact-like sentences with their heading and neighbours; skips headings, questions, boilerplate, links and fragments; re-joins wrapped lines', () => {
+  const c = extractor.candidates(SAMPLE); const texts = c.map(x => x.text);
+  assert.ok(texts.includes(TERM)); assert.ok(texts.some(x => x.startsWith('The Secretary-General is responsible for representing the Union in foreign affairs and for signing treaties approved by the Council.')), 'wrapped line re-joined');
+  assert.ok(texts.includes('A candidate must have been a member for at least 90 days.')); assert.ok(texts.includes('This constitution was ratified on 3 March 2021 and amended in 2023.')); assert.ok(texts.includes('Amendments require a two-thirds majority of the Assembly.'));
+  for (const bad of ['Table of Contents', 'Short.', 'CONSTITUTION OF THE EXAMPLE UNION']) assert.ok(!texts.includes(bad), bad);
+  assert.ok(!texts.some(x => /\?$/.test(x) || /https?:/.test(x)), 'no questions or links'); const term = c.find(x => x.text === TERM);
+  assert.strictEqual(term.heading, 'Article IV — The Secretary-General'); assert.ok(/responsible for representing/.test(term.after)); assert.deepStrictEqual(c.map(x => x.index), [...c.map(x => x.index)].sort((a, b) => a - b), 'in document order');
+  assert.deepStrictEqual(extractor.candidates('Nothing useful here.\nJust some words.'), []);
+});
+await t('documents on offer: only approved/archived ones every member may read, unless restricted ones are explicitly requested; older versions are offered as "superseded"', () => {
+  wipeDocs(); const pub = addDoc({ title: 'Public Charter', content: SAMPLE, visibility: 'public', version: '2.0' }); addVersion(pub, '1.0', 'The old term was one year.');
+  const mem = addDoc({ title: 'Members Handbook', content: SAMPLE }); const gov = addDoc({ title: 'Government Notes', content: SAMPLE, visibility: 'government' }); addDoc({ title: 'Draft Policy', content: SAMPLE, status: 'pending' });
+  const old = addDoc({ title: 'Old Constitution', content: SAMPLE, status: 'archived', visibility: 'public' });
+  assert.deepStrictEqual(extractor.listDocuments().map(d => d.title).sort(), ['Members Handbook', 'Old Constitution', 'Public Charter']);
+  assert.deepStrictEqual(extractor.listDocuments({ includeRestricted: true }).map(d => d.title).sort(), ['Government Notes', 'Members Handbook', 'Old Constitution', 'Public Charter']);
+  const { doc, sources } = extractor.sourcesFor(pub); assert.deepStrictEqual(sources.map(x => [x.scope, x.version, x.suggestedStatus]), [['current', '2.0', 'current'], ['version', '1.0', 'superseded']]); assert.strictEqual(doc.memberVisible, true);
+  assert.strictEqual(extractor.sourcesFor(old).sources[0].suggestedStatus, 'historical'); assert.strictEqual(extractor.sourcesFor(gov).doc.memberVisible, false); assert.strictEqual(extractor.sourcesFor(99999).doc, null);
+  assert.ok(!extractor.listDocuments({ search: 'Handbook' }).some(d => d.title === 'Public Charter'));
+});
+
+const pressDraft = (i, customId, userId = i.user.id, modal = null) => {
+  const sub = { fields: { getTextInputValue: id => (modal ? modal[id] ?? '' : '') }, deferred: 0, deferUpdate: async function () { this.deferred++; } };
+  const b = { customId, user: { id: userId }, replies: [], showModal: async m => { b.modal = m; }, awaitModalSubmit: async () => { if (!modal) throw new Error('closed'); return sub; }, deferUpdate: async () => {}, reply: async p => b.replies.push(p) };
+  i.collector.emit('collect', b); return b;
+};
+const draftIt = (opts) => { const i = admin('draft', opts, { group: 'content' }); i.collector = new EventEmitter(); i.collector.stop = () => {}; return i; };
+const tick = () => new Promise(r => setTimeout(r, 10));
+
+await t('/engage content draft: you review each candidate; adding creates an item with its source, status, as-of and a fingerprint of the exact passage', async () => {
+  resetGuild(); wipeDocs(); const docId = addDoc({ title: 'Example Constitution', content: SAMPLE, visibility: 'public', version: '3.1' });
+  const i = draftIt({ document: String(docId) }); await cmds.engage.execute(i);
+  const first = i.replies[0]; assert.ok(/Example Constitution/.test(first.content) && /current text \(v3\.1\)/.test(first.content) && /Suggested status: \*\*current\*\*/.test(first.content) && /Candidate \*\*1 of \d+\*\*/.test(first.content));
+  assert.deepStrictEqual(first.components[0].d.components.map(b => b.d.customid), ['unai_dr_fact', 'unai_dr_trivia', 'unai_dr_prev', 'unai_dr_next', 'unai_dr_done']);
+  const shown = /> (.+)/.exec(first.content)[1];
+  let b = pressDraft(i, 'unai_dr_fact', i.user.id, { text: shown, meta: 'constitution | current | v3.1', source: 'Example Constitution — Article IV, v3.1' }); await tick();
+  const m = b.modal.d.components; assert.strictEqual(m[0].d.components[0].d.value, shown, 'the form is pre-filled with the sentence'); assert.ok(/current/.test(m[1].d.components[0].d.value) && /Example Constitution/.test(m[2].d.components[0].d.value));
+  const item = store.getByKey('c:1'); assert.strictEqual(item.feature, 'fact'); assert.strictEqual(item.data.text, shown); assert.strictEqual(item.data.status, 'current'); assert.strictEqual(item.data.as_of, 'v3.1');
+  assert.deepStrictEqual([item.data.source_doc, item.data.source_scope, item.data.source_version, item.data.visibility], [docId, 'current', '3.1', 'public']); assert.ok(item.data.source_excerpt && item.data.source_hash.length === 16);
+  assert.ok(/Added `c:1` as fact/.test(i.edits.at(-1).content) && /Candidate \*\*2 of/.test(i.edits.at(-1).content), 'moves on to the next candidate');
+  b = pressDraft(i, 'unai_dr_trivia', i.user.id, { question: 'For how long is the Secretary-General elected?', answers: 'six months\n6 months', explanation: shown, meta: 'constitution | medium | current | v3.1', source: 'Example Constitution — Article IV, v3.1' }); await tick();
+  assert.ok(/Added `c:2` as trivia/.test(i.edits.at(-1).content)); assert.strictEqual(store.getByKey('c:2').data.answers[0], 'six months');
+  pressDraft(i, 'unai_dr_next'); await tick(); assert.ok(/Candidate \*\*\d+ of/.test(i.edits.at(-1).content)); pressDraft(i, 'unai_dr_prev'); await tick();
+  b = pressDraft(i, 'unai_dr_fact', i.user.id, { text: 'x', meta: 'tun | current', source: 'Doc' }); await tick(); assert.ok(/Not added: The fact is too short/.test(i.edits.at(-1).content), 'invalid items are refused with the reason, nothing is saved');
+  assert.strictEqual(store.counts('fact').custom, 1);
+  const stranger = pressDraft(i, 'unai_dr_next', 'intruder'); await tick(); assert.ok(/belongs to someone else/.test(stranger.replies[0].content));
+  pressDraft(i, 'unai_dr_done'); await tick(); assert.ok(/Finished\. Added 2 items/.test(i.edits.at(-1).content));
+});
+await t('drafting from an OLDER version records it as superseded history, with that version as the source', async () => {
+  resetGuild(); wipeDocs(); const docId = addDoc({ title: 'Charter', content: 'The current term is one year for every officer.', visibility: 'public', version: '2.0' });
+  addVersion(docId, '1.0', 'The Treasurer shall serve a term of three months before standing for re-election.');
+  const i = draftIt({ document: `${docId}:1.0` }); await cmds.engage.execute(i); assert.ok(/older version v1\.0 \(superseded\)/.test(i.replies[0].content) && /Suggested status: \*\*superseded\*\*/.test(i.replies[0].content));
+  pressDraft(i, 'unai_dr_fact', i.user.id, { text: 'Under version 1.0 of the charter the Treasurer served a term of three months (since replaced).', meta: 'constitution | superseded | v1.0', source: 'Charter v1.0' }); await tick();
+  const it = store.getByKey('c:1'); assert.deepStrictEqual([it.data.status, it.data.source_scope, it.data.source_version], ['superseded', 'version', '1.0']); assert.ok(/superseded/.test(render.badge(it.data)) || /Superseded/.test(render.badge(it.data)));
+});
+await t('restricted documents are refused by default; allowed only with an explicit opt-in that warns the content becomes public; missing documents are handled', async () => {
+  resetGuild(); wipeDocs(); const gov = addDoc({ title: 'Government Only', content: SAMPLE, visibility: 'government' });
+  let i = draftIt({ document: String(gov) }); await cmds.engage.execute(i); assert.ok(/not visible to every member/.test(text(i)) && i.replies[0].flags === 64 && !i.replies[0].components);
+  i = draftIt({ document: String(gov), include_restricted: true }); await cmds.engage.execute(i); assert.ok(/not visible to all members; what you add becomes public/.test(i.replies[0].content));
+  i = draftIt({ document: '99999' }); await cmds.engage.execute(i); assert.ok(/could not find that document/.test(text(i))); i = draftIt({ document: `${gov}:9.9`, include_restricted: true }); await cmds.engage.execute(i); assert.ok(/could not find that version/.test(text(i)));
+  wipeDocs(); const empty = addDoc({ title: 'Empty', content: 'Nothing useful here.', visibility: 'public' }); i = draftIt({ document: String(empty) }); await cmds.engage.execute(i); assert.ok(/could not find any fact-like sentences/.test(text(i)));
+  const got = []; await cmds.engage.autocomplete({ options: { getFocused: () => ({ name: 'document', value: 'gov' }) }, respond: async c => got.push(...c) }); wipeDocs();
+});
+await t('document autocomplete lists current texts and older versions (restricted ones marked 🔒)', async () => {
+  wipeDocs(); const a = addDoc({ title: 'Alpha Charter', content: SAMPLE, visibility: 'public', version: '2.0' }); addVersion(a, '1.0', 'old'); addDoc({ title: 'Alpha Secret', content: SAMPLE, visibility: 'government' });
+  const got = []; await cmds.engage.autocomplete({ options: { getFocused: () => ({ name: 'document', value: 'alpha' }) }, respond: async c => got.push(...c) });
+  assert.deepStrictEqual(got.map(g => g.value), [String(a), `${a}:1.0`, String(a + 1)]); assert.ok(got[1].name.includes('older v1.0 (superseded)') && got[2].name.includes('🔒') && got.every(g => g.name.length <= 100)); wipeDocs();
+});
+
+const makeSourced = (docId, extra = {}) => store.getByKey(store.addCustom('fact', { text: TERM, category: 'constitution', status: 'current', as_of: 'v1.0', source: 'Charter Art. IV', source_doc: docId, source_excerpt: TERM, source_scope: 'current', source_version: '1.0', source_hash: 'x', visibility: 'public', ...extra }, 'a').key);
+await t('AUDIT: an item whose source passage changed is switched OFF and flagged; unrelated edits to the document do not matter', () => {
+  resetGuild(); wipeDocs(); const doc = addDoc({ title: 'Charter', content: SAMPLE, visibility: 'public' }); const item = makeSourced(doc); const key = item.key;
+  db.prepare('UPDATE documents SET content = ? WHERE id = ?').run(SAMPLE + '\nAn unrelated new paragraph about something else entirely.', doc);
+  let r = store.auditSources(); assert.strictEqual(r.checked, 1); assert.strictEqual(r.stale.length, 0); assert.ok(store.pool('fact').some(i => i.key === key), 'still live');
+  db.prepare('UPDATE documents SET content = ?, version = ? WHERE id = ?').run(SAMPLE.replace('six months', 'one year'), '1.1', doc);
+  r = store.auditSources(); assert.deepStrictEqual(r.stale.map(x => x.key), [key]); assert.ok(/passage this was based on has changed/.test(r.stale[0].reason) && /v1\.1/.test(r.stale[0].reason));
+  assert.ok(!store.pool('fact').some(i => i.key === key), 'no longer posted'); assert.strictEqual(store.getByKey(key).enabled, false); assert.deepStrictEqual(store.staleItems().map(i => i.key), [key]);
+  assert.strictEqual(store.auditSources().checked, 0, 'switched-off items are not re-flagged every time');
+});
+await t('AUDIT: deleted or archived source documents and removed versions are caught; items with no source document are never touched', () => {
+  resetGuild(); wipeDocs(); const gone = addDoc({ title: 'Gone', content: SAMPLE, visibility: 'public' }), arch = addDoc({ title: 'Arch', content: SAMPLE, visibility: 'public' }); const ver = addDoc({ title: 'Ver', content: 'new text', visibility: 'public', version: '2.0' }); addVersion(ver, '1.0', TERM);
+  makeSourced(gone); makeSourced(arch); const vi = makeSourced(ver, { source_scope: 'version', source_version: '1.0' }); const manual = store.getByKey(store.addCustom('fact', { text: 'A manually written verified fact.', status: 'event', source: 'Minutes 2021-03' }, 'a').key);
+  db.prepare('DELETE FROM documents WHERE id = ?').run(gone); db.prepare("UPDATE documents SET status = 'archived' WHERE id = ?").run(arch);
+  let r = store.auditSources(); assert.deepStrictEqual(r.stale.map(x => x.reason.replace(/\.$/, '')).sort(), ['the source document is now archived', 'the source document was deleted']); assert.strictEqual(store.getByKey(vi.key).enabled, true, 'an archived-VERSION item stays valid while that version exists');
+  db.prepare('DELETE FROM document_versions WHERE document_id = ?').run(ver); r = store.auditSources(); assert.ok(/version 1\.0 of the source document no longer exists/.test(r.stale[0].reason)); assert.strictEqual(store.getByKey(manual.key).enabled, true);
+});
+await t('re-checking: switching a flagged item back on confirms it (fingerprint refreshed, flag cleared); an edited item stops tracking the old sentence', () => {
+  resetGuild(); wipeDocs(); const doc = addDoc({ title: 'Charter', content: SAMPLE, visibility: 'public' }); const item = makeSourced(doc);
+  db.prepare('UPDATE documents SET content = ? WHERE id = ?').run(SAMPLE.replace('six months', 'one year'), doc); store.auditSources(); assert.ok(store.getByKey(item.key).data.stale);
+  assert.ok(store.updateCustom(Number(item.key.slice(2)), { text: 'The Secretary-General shall be elected by the Assembly for a term of one year.', category: 'constitution', status: 'current', source: 'Charter Art. IV (v1.1)' }).ok);
+  assert.strictEqual(store.getByKey(item.key).data.source_doc, doc, 'editing keeps the link to the source document'); assert.ok(store.setEnabled(item.key, true));
+  const after = store.getByKey(item.key); assert.strictEqual(after.enabled, true); assert.strictEqual(after.data.stale, undefined); assert.strictEqual(after.data.source_excerpt, undefined); assert.strictEqual(after.data.source_hash, store.hashOf(SAMPLE.replace('six months', 'one year')));
+  assert.strictEqual(store.auditSources().stale.length, 0);
+});
+await t('the scheduler audits once a day and /engage content audit + status report what needs re-checking', async () => {
+  resetGuild(); wipeDocs(); const doc = addDoc({ title: 'Charter', content: SAMPLE, visibility: 'public' }); const item = makeSourced(doc);
+  const ch = mkChannel('500100000000000001'); set('engage_enabled', 'true'); set('engage_channel_id', '500100000000000001'); const guild = mkGuild({ '500100000000000001': ch });
+  await scheduler.tickGuild(guild, { now: T0 }); db.prepare('UPDATE documents SET content = ? WHERE id = ?').run(SAMPLE.replace('six months', 'one year'), doc);
+  await scheduler.tickGuild(guild, { now: T0 + 5 * MIN }); assert.strictEqual(store.getByKey(item.key).enabled, true, 'already audited today');
+  await scheduler.tickGuild(guild, { now: T0 + 25 * H }); assert.strictEqual(store.getByKey(item.key).enabled, false, 'next day: switched off');
+  let i = admin('status', {}); await cmds.engage.execute(i); assert.ok(/1 item switched off/.test(i.replies[0].embeds[0].d.description));
+  i = admin('audit', {}, { group: 'content' }); await cmds.engage.execute(i); assert.ok(/Nothing newly out of date/.test(text(i)) && /still waiting for your re-check/.test(text(i)));
+  i = admin('list', { feature: 'fact' }, { group: 'content' }); await cmds.engage.execute(i); assert.ok(/🔄/.test(text(i)));
+  db.prepare('UPDATE documents SET content = ? WHERE id = ?').run(SAMPLE, doc); store.setEnabled(item.key, true); i = admin('audit', {}, { group: 'content' }); await cmds.engage.execute(i); assert.ok(/Checked \*\*1\*\*/.test(text(i)) && /Nothing newly/.test(text(i)));
+});
+
+console.log('Own content first, status badges, forms');
+await t('OWN content is favoured: own_percent of posts come from your content; general can be switched off; empty pools fall back sensibly', () => {
+  resetGuild(); const own = ['Our own fact number one, verified.', 'Our own fact number two, verified.'].map(x => store.addCustom('fact', { text: x, status: 'event', source: 'Doc' }, 'a').key);
+  set('engage_fact_own_percent', 70); const roll = v => store.pick('fact', { rng: seq(v, 0) });
+  assert.strictEqual(roll(0.1).source, 'custom'); assert.strictEqual(roll(0.69).source, 'custom'); assert.strictEqual(roll(0.9).source, 'builtin');
+  set('engage_fact_own_percent', 100); assert.strictEqual(roll(0.99).source, 'custom'); set('engage_fact_own_percent', 0); assert.strictEqual(roll(0.0).source, 'builtin', '0% = general only');
+  set('engage_fact_own_percent', 70); set('engage_fact_general_enabled', 'false'); for (let n = 0; n < 20; n++) assert.strictEqual(store.pick('fact').source, 'custom');
+  own.forEach(k => store.setEnabled(k, false)); assert.strictEqual(store.pick('fact'), null, 'general off and nothing of your own: nothing is invented'); set('engage_fact_general_enabled', 'true'); assert.strictEqual(store.pick('fact').source, 'builtin');
+  assert.strictEqual(settings.get('engage_fact_own_percent'), 70); resetGuild(); assert.strictEqual(settings.get('engage_fact_own_percent'), 80, 'facts default to 80% own content'); assert.strictEqual(settings.get('engage_joke_own_percent'), 70);
+  for (let n = 0; n < 5; n++) store.addCustom('joke', { text: `Our own joke number ${n}, friendly.`, category: 'tun' }, 'a'); let ownHits = 0; for (let n = 0; n < 400; n++) if (store.pick('joke').source === 'custom') ownHits++; assert.ok(ownHits > 240 && ownHits < 320, `about 70% (${ownHits}/400)`);
+});
+await t('own items are not repeated back-to-back even in a small pool', () => {
+  resetGuild(); set('engage_fact_own_percent', 100); const keys = ['A', 'B', 'C'].map(n => store.addCustom('fact', { text: `Own fact ${n}, verified well.`, status: 'event', source: 'Doc' }, 'a').key); let prev = null;
+  for (let n = 0; n < 30; n++) { const it = store.pick('fact'); assert.notStrictEqual(it.key, prev); store.recordPosted('fact', it.key); prev = it.key; }
+  assert.strictEqual(new Set(keys).size, 3);
+});
+await t('every TUN fact and trivia question must carry a source and one of the five statuses; as-of and document links are optional', () => {
+  const v = (f, x) => store.validate(f, x);
+  assert.ok(v('fact', { text: 'A verifiable fact about the Union.', source: 'Doc §1', status: 'current' }).ok); assert.ok(!v('fact', { text: 'A verifiable fact about the Union.', status: 'current' }).ok); assert.ok(!v('fact', { text: 'A verifiable fact about the Union.', source: 'Doc §1' }).ok);
+  for (const st of store.STATUSES) assert.ok(v('trivia', { question: 'A question about the Union?', answers: 'x', source: 'Doc', status: st }).ok, st); assert.deepStrictEqual(store.STATUSES, ['current', 'event', 'historical', 'superseded', 'proposed']);
+  assert.ok(!v('trivia', { question: 'A question about the Union?', answers: 'x', source: 'Doc', status: 'maybe' }).ok); assert.ok(!v('trivia', { question: 'A question about the Union?', answers: 'x', status: 'current' }).ok);
+  assert.strictEqual(v('fact', { text: 'A verifiable fact about the Union.', note: 'Old-style note', status: 'event' }).data.source, 'Old-style note', 'older exports with "note" still import');
+  assert.ok(v('challenge', { question: 'A hypothetical puzzle question?', answers: 'x' }).ok, 'puzzles need no source'); assert.ok(!v('fact', { text: 'A verifiable fact about the Union.', source: 'D', status: 'current', source_doc: 'abc' }).ok);
+});
+await t('status badges: current, event, historical, superseded and proposed are shown so history is never read as policy; the source is shown with the fact and at the reveal', () => {
+  const mk = (status, as_of = '') => ({ key: 'c:1', category: 'constitution', data: { text: 'Some TUN fact text here.', status, as_of, source: 'Charter Art. IV, v2' } });
+  const text = status => render.badge(mk(status, '2026-01').data);
+  assert.strictEqual(text('current'), '✅ Current · as of 2026-01'); assert.ok(/Historical event/.test(text('event')) && /^📜 Historical/.test(text('historical')) && /Superseded — no longer in force/.test(text('superseded')) && /Proposed — never formally adopted/.test(text('proposed')));
+  const e = render.factEmbed(mk('proposed')).d; assert.ok(e.fields.some(f => f.name === 'Status' && /never formally adopted/.test(f.value)) && /Source: Charter Art\. IV, v2/.test(e.footer.text));
+  const general = render.factEmbed(store.BUILTIN.fact[0]).d; assert.ok(!general.fields && /Source: /.test(general.footer.text), 'built-in general facts show their source note, no status');
+  const q = store.getByKey(store.addCustom('trivia', { question: 'Which office did the old charter create?', answers: 'x', source: 'Old Charter §3', status: 'superseded', as_of: 'v1.0', explanation: 'It was replaced later.' }, 'a').key);
+  const ev = play.openEvent({ feature: 'trivia', item: q, kind: 'personal', ownerId: 'u', now: T0 }); const qm = render.questionMessage({ eventId: ev.id, snapshot: ev.snapshot, kind: 'personal' });
+  assert.ok(qm.embeds[0].d.fields.some(f => f.name === 'Status' && /Superseded/.test(f.value) && /v1\.0/.test(f.value)), 'status is visible while the question is open');
+  assert.ok(!JSON.stringify(qm).includes('Old Charter'), 'the source is held back until the answer is revealed');
+  const rv = render.revealMessage({ snapshot: ev.snapshot, solvers: [], participants: 0 }).embeds[0].d; assert.ok(rv.fields.some(f => f.name.includes('Source') && /Old Charter §3/.test(f.value) && /Superseded/.test(f.value)));
+  play.submitAnswer({ eventId: ev.id, userId: 'u', text: 'x', now: T0 + 1000 }); const pr = interactions.describe({ status: 'correct', points: 1, event: state.getEvent(ev.id) });
+});
+await t('forms: fact and trivia ask for source and status; a trivia "choices:" line makes buttons; editing keeps the document link', () => {
+  const f = forms.buildForm('fact', 'id', null, { category: 'tun', data: { text: 'Prefilled.', status: 'event', as_of: 'v2', source: 'Doc' } }).d.components; assert.strictEqual(f.length, 3);
+  assert.strictEqual(f[1].d.components[0].d.value, 'tun | event | v2'); assert.strictEqual(f[2].d.components[0].d.required, true);
+  const g = forms.buildForm('trivia', 'id').d.components; assert.strictEqual(g.length, 5); assert.ok(/Source/.test(g[4].d.components[0].d.label) && /Status/.test(g[3].d.components[0].d.label));
+  const read = (feature, v) => forms.readForm(feature, { getTextInputValue: id => v[id] ?? '' });
+  assert.deepStrictEqual(read('fact', { text: 'T', meta: 'constitution | superseded | v1 | extra', source: 'S' }), { text: 'T', category: 'constitution', status: 'superseded', as_of: 'v1 | extra', source: 'S' });
+  const tr = read('trivia', { question: 'Q', answers: 'choices:\nRight\nWrong 1\nWrong 2', explanation: 'E', meta: 'institutions | hard | current | v3', source: 'Constitution' }); assert.deepStrictEqual([tr.choices, tr.answers, tr.status, tr.as_of, tr.difficulty], [['Right', 'Wrong 1', 'Wrong 2'], undefined, 'current', 'v3', 'hard']);
+  assert.deepStrictEqual(read('trivia', { question: 'Q', answers: 'a\nb', meta: 'x | easy | event', source: 'S' }).answers, ['a', 'b']);
+  assert.strictEqual(forms.buildForm('trivia', 'id', { category: 'tun', data: { choices: ['A', 'B'], difficulty: 'easy', status: 'current', source: 'S' } }).d.components[1].d.components[0].d.value, 'choices:\nA\nB');
+});
+await t('/engage status shows how much of each activity is YOUR content versus general', async () => {
+  resetGuild(); set('engage_enabled', 'true'); store.addCustom('fact', { text: 'Our own fact for the status test.', status: 'event', source: 'Doc' }, 'a'); set('engage_joke_general_enabled', 'false');
+  const i = admin('status', {}); await cmds.engage.execute(i); const d = i.replies[0].embeds[0].d.description; assert.ok(/Did You Know\?\*\* — 59 items active: \*\*1 yours\*\* \+ 58 general · yours 80% of posts/.test(d), d.slice(0, 600)); assert.ok(/\(general OFF\)/.test(d));
+});
+
+console.log('Built-in content additions');
+await t('new built-in content is valid and accurate: scenario puzzles recomputed, hypothetical ones labelled, new categories used', () => {
+  assert.ok(store.BUILTIN.joke.length >= 86 && store.BUILTIN.word.length >= 72 && store.BUILTIN.challenge.length >= 78);
+  for (const c of ['tun']) assert.ok(store.BUILTIN.joke.filter(j => j.category === c).length >= 8); for (const c of ['administrative', 'economic', 'military']) assert.ok(store.BUILTIN.word.filter(w => w.category === c).length >= 8, c);
+  for (const c of ['economics', 'governance', 'military', 'strategy']) assert.ok(store.BUILTIN.challenge.some(x => x.category === c), c);
+  const q = start => store.BUILTIN.challenge.find(c => c.data.question.includes(start)).data; const ok = (start, v) => assert.ok(answers.matches(String(v), q(start).answers), `${start} -> ${v}`);
+  ok('starts at 50,000', (100000 - 50000) / 2500); ok('collects a 10% tax from 80 members', 80 * 2000 * 0.10); ok('council of 24 needs at least a two-thirds', Math.ceil((24 * 2) / 3));
+  ok('quorum is defined as more than half of a 30-member', Math.floor(30 / 2) + 1); ok('attacker commits 14 units', 14 * 3); ok('Alliances A, B and C each have', 2);
+  assert.ok(Math.abs(1.2 * 0.8 - 0.96) < 1e-9 && q('rises by 20%').choices[0] === '4% lower'); assert.strictEqual(q('Two alliances each choose once').answers.includes('2'), true); const coopTotal = 3 + 3, defectTotal = 1 + 1; assert.ok(5 > 3 && 1 > 0 && defectTotal === 2 && coopTotal === 6);
+  assert.strictEqual(q('Alliance X has a mutual-defence pact with Y').choices[0], 'Only Y');
+  for (const c of store.BUILTIN.challenge.filter(c => ['economics', 'governance'].includes(c.category) || /Alliance|alliance|council|Council|assembly/.test(c.data.question))) if (/Hypothetical|price rises|Two alliances/.test(c.data.question) === false && c.category !== 'general') assert.fail('unlabelled scenario: ' + c.key);
+  for (const w of store.BUILTIN.word.filter(w => ['administrative', 'economic', 'military'].includes(w.category))) { const d = w.data; assert.ok(d.pron && d.definition.length > 20 && d.example.toLowerCase().includes(d.word.toLowerCase().split(' ')[0].slice(0, 6)), d.word); }
+});
+await t('/joke category:tun works and TUN jokes carry no factual claims (no dates, figures or named policies)', async () => {
+  enableAll(); const i = mkInteraction({ opts: { category: 'tun' } }); await cmds.joke.execute(i); assert.ok(i.replies[0].embeds[0].d.footer.text === 'Tun' || /Tun|TUN/i.test(i.replies[0].embeds[0].d.footer.text));
+  for (const j of store.BUILTIN.joke.filter(j => j.category === 'tun')) assert.ok(!/\d/.test(j.data.text), j.data.text);
+});
+await t('the import template is valid once its example flag is removed (so it teaches the right format), and is skipped as shipped', () => {
+  const tpl = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '..', 'docs', 'engagement-content-template.json'), 'utf8'));
+  resetGuild(); const asShipped = store.importItems(tpl, 'a'); assert.strictEqual(asShipped.added, 0); assert.strictEqual(asShipped.skipped.length, tpl.items.length);
+  for (const it of tpl.items) { const copy = { ...it }; delete copy._example; const r = store.validate(copy.feature, copy); assert.ok(r.ok, `${copy.feature}/${copy.category}: ${r.error}`); }
+  assert.deepStrictEqual([...new Set(tpl.items.filter(i => i.feature === 'fact').map(i => i.status))].sort(), ['current', 'event', 'proposed', 'superseded']);
+});
+await t('documents are per server: another server cannot see or draft from this server\'s documents', async () => {
+  wipeDocs(); addDoc({ title: 'Only Here', content: SAMPLE, visibility: 'public' }); assert.strictEqual(extractor.listDocuments().length, 1);
+  db.runInGuild(G2, () => { assert.strictEqual(extractor.listDocuments({ includeRestricted: true }).length, 0); assert.strictEqual(extractor.sourcesFor(1).doc, null); assert.deepStrictEqual(store.auditSources(), { checked: 0, stale: [] }); }); wipeDocs();
 });
 
 console.log('Multiple servers');

@@ -64,6 +64,11 @@ I could not run these myself: my build environment has no Discord connection or 
 - [ ] `/leaderboard` for today / this week / this month / all time and `share:true` (cooldown message if repeated quickly).
 - [ ] `/engage pause`: nothing posts; `/joke` still works. `/engage resume`.
 - [ ] Anti-spam: set `max_posts_per_day` to 1 and `min_gap_minutes` to 5 with two activities due: only one posts. Set quiet hours around now: nothing posts. Restore.
+- [ ] **Your own documents:** `/engage content draft document:<your constitution>`: candidates appear with their heading and context; add one as a fact (check the pre-filled source and set the status), one as trivia. Open the post with `/engage post feature:Did You Know?` and check the status badge and source.
+- [ ] Draft from an **older version** of a document and mark an item **superseded**; confirm its post says "Superseded — no longer in force".
+- [ ] Try a government-only document: it is refused; with `include_restricted:true` it warns that the content becomes public.
+- [ ] Edit your constitution document (or sync a changed Google Doc), run `/engage content audit`: the affected items switch off and `/engage status` says so; fix and switch one back on.
+- [ ] `/engage status` shows "yours" versus "general" for each activity; raise `fact_own_percent` and confirm your facts dominate.
 - [ ] `/engage content export`, edit, `import` (use `docs/engagement-content-template.json`: entries flagged `_example` are skipped).
 - [ ] Run `/ai disable` or leave GEMINI_API_KEY empty on a test run: all of the above still works.
 - [ ] A blacklisted channel and lockdown: commands refuse, nothing is posted there.

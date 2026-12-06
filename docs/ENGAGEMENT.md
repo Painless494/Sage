@@ -26,14 +26,25 @@ Challenge posts have buttons: **A/B/C/D** for multiple choice (one guess), or **
 
 ## The five activities
 
-- **😏 Jokes & Wit** — 72 original one-liners (Politics & War, alliance life, diplomacy, economics, military, tech, general). Posted at random intervals (default every 8–20 h). Recent jokes are not repeated.
-- **🧠 Daily Brain Challenge** — 68 questions (riddles, maths, logic, lateral thinking, strategy, general knowledge, history, geography, science). Posted once a day at your chosen time ± jitter. Correct answers earn points by difficulty (1/2/3) plus +1 for the first solver. The solution is revealed automatically after 20 h (configurable), or when you run `/engage reveal`; the post is edited to show the answer, the explanation and who solved it.
+- **😏 Jokes & Wit** — 86 original one-liners (Politics & War, alliance life, diplomacy, economics, military, tech, general, and gentle TUN-flavoured institution humour). Posted at random intervals (default every 8–20 h). Recent jokes are not repeated.
+- **🧠 Daily Brain Challenge** — 78 questions (riddles, maths, logic, lateral thinking, strategy, hypothetical economics/governance/military scenario puzzles, and some general knowledge). Posted once a day at your chosen time ± jitter. Correct answers earn points by difficulty (1/2/3) plus +1 for the first solver. The solution is revealed automatically after 20 h (configurable), or when you run `/engage reveal`; the post is edited to show the answer, the explanation and who solved it.
 - **💡 Did You Know?** — 58 facts, each with a source note. Default every 12–30 h.
-- **📖 Word of the Day** — 46 words (diplomacy, politics, advanced English, academic, commonly misused, foreign phrases) with part of speech, pronunciation respelling, definition, example and an optional "use it in a sentence" prompt. Once a day.
-- **🏛️ TUN Trivia** — the engine is complete, but **it ships with no questions on purpose**. TUN's founding date, motto, institutions and constitution (and current Politics & War mechanics) are things only you can vouch for, and trivia that is wrong or out of date would do real harm. Add your own (below). Members get private questions with `/trivia`; you can also let UNAI post a public one every few days (`/engage toggle feature:TUN Trivia`).
+- **📖 Word of the Day** — 72 words (diplomacy, politics, administrative, economic and military terms, advanced English, academic, commonly misused, foreign phrases) with part of speech, pronunciation respelling, definition, example and an optional "use it in a sentence" prompt. Once a day.
+- **🏛️ TUN Trivia** — the engine is complete, but **it ships with no questions on purpose**. TUN's founding date, motto, institutions and constitution (and current Politics & War mechanics) are things only you can vouch for, and trivia that is wrong or out of date would do real harm. Build it from your own documents with `/engage content draft`, or add items by hand. Members get private questions with `/trivia`; you can also let UNAI post a public one every few days (`/engage toggle feature:TUN Trivia`).
 
 ### Making TUN trivia accurate
-Each trivia question has a **context note** field. Use it: *"As of the current constitution"* for current rules, or *"Historical: founding era (no longer in force)"* for history. It is shown with the question. When the constitution changes, edit or switch off the affected questions (`/engage content edit` / `switch`); questions already posted keep their original wording.
+Each trivia question carries a **status** (current, event, historical, superseded or proposed), an optional as-of date or version, and a **source**. The status is shown with the question; the source is shown at the reveal. When the constitution changes, edit or switch off the affected questions (`/engage content edit` / `switch`); questions already posted keep their original wording.
+
+## Making it about TUN: your own content comes first
+
+The built-in material is general. The module is designed to be driven by **your own documents**:
+
+- **`/engage content draft`** reads a document from your knowledge base (including older versions) and proposes fact-like sentences with their context; you add the good ones as facts or trivia. No AI; you approve every item.
+- Every TUN fact and trivia question needs a **source** and a **status** (current, event, historical, superseded, proposed). The status is shown on the post so history is never read as current policy.
+- Items drawn from a document are **re-checked daily**: if the passage changed, the item switches itself off until you re-check it.
+- **Own content is favoured:** 80% of Did You Know? posts and 70% of the others come from your content once you have some (`/engage set`). General content can be switched off per activity.
+
+Full details, the review of the built-in content and a recommended plan: [`ENGAGEMENT_CONTENT_REVIEW.md`](ENGAGEMENT_CONTENT_REVIEW.md).
 
 ## Managing content (no code, no redeploy)
 
@@ -41,7 +52,7 @@ Each trivia question has a **context note** field. Use it: *"As of the current c
 - `/engage content list feature:…` — your custom items and the built-in counts. `view`, `edit`, `remove` work from the ids shown.
 - `/engage content switch key:… enabled:off` — switch **any** item off, including built-in ones (key like `b:joke:j001`).
 - `/engage content export` / `import` — download your items as JSON, edit, and upload to add many at once (limit 500 per file, 500 KB). Start from `docs/engagement-content-template.json`; entries flagged `"_example"` are skipped.
-- Fields: challenges and trivia take either accepted answers (one per line) or 2–5 choices (correct one FIRST; they are shuffled when posted). Category and difficulty go on one line (`logic | hard`; trivia adds the context note: `constitution | medium | As of the current constitution`).
+- Fields: challenges take accepted answers (one per line) or 2–5 choices (correct one FIRST). Trivia answers go one per line, or start with a line `choices:` followed by the correct option first and then the wrong ones (shown as buttons). Short "meta" lines hold related values: challenge `category | difficulty`; fact `category | status | as of`; trivia `category | difficulty | status | as of`. Facts and trivia also take a **source**.
 - To add to the built-in collections themselves, append to the files in `src/engagement/content/` (add to the END so ids don't shift).
 
 ## Anti-spam
@@ -80,8 +91,8 @@ Each server has its own content, settings, schedule, questions and scores (see `
 
 ## Honest limits
 
-- Verified with 50 automated checks using simulated Discord; **not yet run on live Discord**. Use the Engagement section of `docs/LIVE_TEST_CHECKLIST.md`.
+- Verified with 70 automated checks using simulated Discord; **not yet run on live Discord**. Use the Engagement section of `docs/LIVE_TEST_CHECKLIST.md`.
 - I wrote the built-in content myself and checked it carefully (every maths answer is recomputed by the tests; facts are phrased cautiously where a figure is debated), but please skim it before going live: you know your community better than I do. Anything can be switched off item by item.
-- No TUN or Politics & War claims are built in. Those come from you.
+- No TUN or Politics & War claims are built in. Those come from you: I had no access to your documents, so nothing about TUN was written by me. The TUN-flavoured jokes are generic and contain no facts.
 - Not built yet (Phase 2 and 3): Two Truths and a Lie, Prediction Game, Debate Roulette, Word Association, Random Polls, Situation Room, On This Day in TUN History, Member Milestones, Community Awards. The module is structured so each is added as one more switchable activity with no changes to the core.
 - Leaderboards and content are not part of `/backup export` yet (use `/engage content export` for content).
