@@ -47,6 +47,8 @@ function personalReveal(result) {
   const parts = [describe(result), `**Answer:** ${render.solutionText(s)}`];
   if (s.explanation) parts.push(s.explanation);
   if (s.context) parts.push(`📜 ${s.context}`);
+  const status = render.badge(s);
+  if (s.source || status) parts.push(`📚 ${[s.source && `Source: ${s.source}`, status].filter(Boolean).join(' — ')}`);
   return parts.join('\n\n').slice(0, 1900);
 }
 

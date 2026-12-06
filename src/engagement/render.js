@@ -15,13 +15,26 @@ const label = category => String(category || '').replace(/_/g, ' ').replace(/\b\
 const stars = d => ({ easy: '⭐ Easy', medium: '⭐⭐ Medium', hard: '⭐⭐⭐ Hard' }[d] || '⭐⭐ Medium');
 const unix = ms => Math.floor(ms / 1000);
 
+// How a fact relates to the alliance's records (see contentStore.STATUSES). Shown on every TUN fact and question
+// so history is never mistaken for current policy and a never-adopted proposal is never mistaken for a decision.
+const STATUS_BADGE = {
+  current: '✅ Current',
+  event: '🗓️ Historical event',
+  historical: '📜 Historical',
+  superseded: '📜 Superseded — no longer in force',
+  proposed: '⚠️ Proposed — never formally adopted'
+};
+const badge = d => (d && STATUS_BADGE[d.status] ? `${STATUS_BADGE[d.status]}${d.as_of ? ` · as of ${d.as_of}` : ''}` : '');
+
 function jokeEmbed(item) {
   return new EmbedBuilder().setColor(COLORS.joke).setTitle(TITLES.joke).setDescription(item.data.text).setFooter({ text: label(item.category) });
 }
 
 function factEmbed(item) {
   const e = new EmbedBuilder().setColor(COLORS.fact).setTitle(TITLES.fact).setDescription(item.data.text);
-  e.setFooter({ text: `${label(item.category)}${item.data.note ? ` · ${item.data.note}` : ''}`.slice(0, 200) });
+  if (badge(item.data)) e.addFields({ name: 'Status', value: badge(item.data) });
+  const src = item.data.source || item.data.note;
+  e.setFooter({ text: `${label(item.category)}${src ? ` · Source: ${src}` : ''}`.slice(0, 300) });
   return e;
 }
 
@@ -46,6 +59,7 @@ function questionMessage({ eventId, snapshot, kind, revealAt }) {
   if (kind === 'public' && revealAt) e.addFields({ name: 'Solution', value: `<t:${unix(revealAt)}:R>`, inline: true });
   if (s.mode === 'choice') e.addFields({ name: 'Rules', value: 'One guess per member.', inline: true });
   else e.addFields({ name: 'Rules', value: `${s.maxAttempts} attempt${s.maxAttempts === 1 ? '' : 's'} per member.`, inline: true });
+  if (badge(s)) e.addFields({ name: 'Status', value: badge(s) });
   if (s.context) e.addFields({ name: '📜 Context', value: s.context.slice(0, 200) });
   e.setFooter({ text: label(s.category) });
 
@@ -72,6 +86,7 @@ function revealMessage({ snapshot, solvers, participants }) {
   e.addFields({ name: '✅ Answer', value: `**${solutionText(s)}**` });
   if (s.explanation) e.addFields({ name: 'Why', value: s.explanation.slice(0, 1000) });
   if (s.context) e.addFields({ name: '📜 Context', value: s.context.slice(0, 200) });
+  if (s.source) e.addFields({ name: '📚 Source', value: `${s.source}${badge(s) ? `\n${badge(s)}` : ''}`.slice(0, 400) });
   const shown = solvers.slice(0, 12).map((id, i) => `${i === 0 ? '⚡ ' : ''}<@${id}>`).join(' ');
   e.addFields({ name: `Solved by ${solvers.length} of ${participants} member${participants === 1 ? '' : 's'}`, value: solvers.length ? `${shown}${solvers.length > 12 ? ` +${solvers.length - 12} more` : ''}` : 'Nobody this time!' });
   e.setFooter({ text: label(s.category) });
@@ -101,4 +116,4 @@ function winnerEmbed({ monthLabel, top }) {
     .setFooter({ text: 'A new month, a new leaderboard. Good luck!' });
 }
 
-module.exports = { jokeEmbed, factEmbed, wordEmbed, questionMessage, revealMessage, anotherButton, leaderboardEmbed, winnerEmbed, label, solutionText, TITLES, COLORS };
+module.exports = { badge, STATUS_BADGE, jokeEmbed, factEmbed, wordEmbed, questionMessage, revealMessage, anotherButton, leaderboardEmbed, winnerEmbed, label, solutionText, TITLES, COLORS };

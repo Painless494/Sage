@@ -56,6 +56,8 @@ const SCHEMA = {
 };
 for (const f of FEATURES) {
   SCHEMA[`engage_${f}_enabled`] = { type: 'bool', def: 'false', help: `${FEATURE_LABELS[f]}: on/off` };
+  SCHEMA[`engage_${f}_own_percent`] = { type: 'int', min: 0, max: 100, def: f === 'fact' ? '80' : '70', help: `${FEATURE_LABELS[f]}: % of posts drawn from YOUR content (e.g. TUN documents) when you have some` };
+  SCHEMA[`engage_${f}_general_enabled`] = { type: 'bool', def: 'true', help: `${FEATURE_LABELS[f]}: also use the built-in general content (off = your own content only)` };
   SCHEMA[`engage_${f}_channel_id`] = { type: 'channel', def: '', help: `${FEATURE_LABELS[f]}: channel override (blank = default channel)` };
 }
 

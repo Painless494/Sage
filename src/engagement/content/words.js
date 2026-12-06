@@ -61,5 +61,37 @@ module.exports = [
   { category: 'foreign', word: 'fait accompli', pos: 'noun', pron: 'fay-tah-kom-PLEE', definition: 'Something already done, leaving no choice but to accept it. From French.', example: 'By the time they were consulted, the deal was a fait accompli.' },
   { category: 'foreign', word: 'laissez-faire', pos: 'noun', pron: 'LES-ay-FAIR', definition: 'A policy of leaving things to take their own course without interference. From French.', example: 'The treasurer took a laissez-faire approach to spending requests.' },
   { category: 'foreign', word: 'tabula rasa', pos: 'noun', pron: 'TAB-yoo-luh RAH-suh', definition: 'A blank slate; a fresh start with no preconceived ideas. From Latin.', example: 'The new charter began as a tabula rasa.' },
-  { category: 'foreign', word: 'sine qua non', pos: 'noun', pron: 'SIN-ay kwah NOHN', definition: 'An essential condition without which something cannot happen. From Latin.', example: 'Trust is the sine qua non of any lasting treaty.' }
+  { category: 'foreign', word: 'sine qua non', pos: 'noun', pron: 'SIN-ay kwah NOHN', definition: 'An essential condition without which something cannot happen. From Latin.', example: 'Trust is the sine qua non of any lasting treaty.' },
+
+  // --- administrative ---
+  { category: 'administrative', word: 'bylaw', pos: 'noun', pron: 'BY-law', definition: 'A rule made by an organisation to govern its own internal affairs.', example: 'The new bylaw sets how often the assembly must meet.' },
+  { category: 'administrative', word: 'mandate', pos: 'noun', pron: 'MAN-dayt', definition: 'An official authorisation or instruction to carry out a task or policy.', example: 'The committee received a clear mandate to review the budget.' },
+  { category: 'administrative', word: 'jurisdiction', pos: 'noun', pron: 'joor-iss-DIK-shun', definition: 'The official power to make decisions in a matter, and the area or subject over which that power applies.', example: 'Disputes between members fall under the tribunal\'s jurisdiction.' },
+  { category: 'administrative', word: 'precedent', pos: 'noun', pron: 'PRESS-ih-dent', definition: 'An earlier decision or action that is used as an example or guide for later ones.', example: 'The ruling set a precedent for how similar requests would be handled.' },
+  { category: 'administrative', word: 'supermajority', pos: 'noun', pron: 'soo-per-muh-JOR-ih-tee', definition: 'A required majority that is larger than a simple majority, such as two-thirds.', example: 'Changing the charter requires a supermajority.' },
+  { category: 'administrative', word: 'abstain', pos: 'verb', pron: 'ab-STAYN', definition: 'To formally choose not to vote.', example: 'Three members chose to abstain rather than take sides.' },
+  { category: 'administrative', word: 'amendment', pos: 'noun', pron: 'uh-MEND-ment', definition: 'A formal change or addition to a law, constitution or document.', example: 'The amendment clarified who may call an emergency session.' },
+  { category: 'administrative', word: 'secretariat', pos: 'noun', pron: 'sek-ruh-TAIR-ee-ut', definition: 'The administrative office or staff that keeps an organisation running day to day.', example: 'The secretariat circulated the agenda two days before the vote.' },
+  { category: 'administrative', word: 'charter', pos: 'noun', pron: 'CHAR-ter', definition: 'A written document that establishes an organisation and sets out its principles and powers.', example: 'Every founding member signed the charter.' },
+  { category: 'administrative', word: 'sunset clause', pos: 'noun', pron: 'SUN-set klawz', definition: 'A provision that makes a rule expire on a set date unless it is renewed.', example: 'The emergency powers included a sunset clause of ninety days.' },
+
+  // --- economic ---
+  { category: 'economic', word: 'fiscal', pos: 'adjective', pron: 'FIS-kul', definition: 'Relating to government or organisational revenue, spending and debt.', example: 'The treasurer presented the fiscal report at the end of the month.' },
+  { category: 'economic', word: 'solvency', pos: 'noun', pron: 'SOL-ven-see', definition: 'The ability to meet long-term financial obligations.', example: 'Careful budgeting protected the treasury\'s solvency.' },
+  { category: 'economic', word: 'tariff', pos: 'noun', pron: 'TAIR-if', definition: 'A tax on goods that are imported or exported.', example: 'The new tariff made foreign goods more expensive.' },
+  { category: 'economic', word: 'arbitrage', pos: 'noun', pron: 'AR-bih-trahzh', definition: 'Profiting from a price difference for the same asset in two different markets.', example: 'He made a quiet profit through arbitrage between the two exchanges.' },
+  { category: 'economic', word: 'autarky', pos: 'noun', pron: 'AW-tar-kee', definition: 'Economic self-sufficiency: a state of needing no trade with others.', example: 'Total autarky is rare, because few economies produce everything they need.' },
+  { category: 'economic', word: 'liquidity', pos: 'noun', pron: 'lik-WID-ih-tee', definition: 'How easily an asset can be turned into cash; also, the amount of cash available.', example: 'The alliance kept enough liquidity to cover an emergency.' },
+  { category: 'economic', word: 'subsidy', pos: 'noun', pron: 'SUB-sih-dee', definition: 'Financial support given to help an activity, group or industry.', example: 'A subsidy helped new members build up their economies.' },
+  { category: 'economic', word: 'fungible', pos: 'adjective', pron: 'FUN-juh-bul', definition: 'Interchangeable with another of the same kind, like one unit of money for another.', example: 'Cash is fungible: any coin is as good as another.' },
+
+  // --- military ---
+  { category: 'military', word: 'attrition', pos: 'noun', pron: 'uh-TRISH-un', definition: 'A gradual wearing down of an opponent through sustained pressure and losses.', example: 'The war became a contest of attrition rather than a quick victory.' },
+  { category: 'military', word: 'deterrence', pos: 'noun', pron: 'dih-TUR-ens', definition: 'Discouraging an attack by making the cost of attacking too high.', example: 'The pact\'s main value was deterrence: nobody wanted to test it.' },
+  { category: 'military', word: 'armistice', pos: 'noun', pron: 'AR-mih-stis', definition: 'An agreement to stop fighting, usually a step toward a formal peace.', example: 'Both sides signed an armistice while the treaty was negotiated.' },
+  { category: 'military', word: 'belligerent', pos: 'adjective', pron: 'buh-LIJ-er-ent', definition: 'Hostile and aggressive; or, as a noun, a party engaged in a war.', example: 'Each belligerent claimed the other had broken the truce.' },
+  { category: 'military', word: 'capitulation', pos: 'noun', pron: 'kuh-pich-uh-LAY-shun', definition: 'The act of surrendering on agreed terms.', example: 'The capitulation ended the siege without further losses.' },
+  { category: 'military', word: 'reconnaissance', pos: 'noun', pron: 'rih-KON-ih-sans', definition: 'Gathering information about an opponent or an area before acting.', example: 'Careful reconnaissance showed the position was weaker than expected.' },
+  { category: 'military', word: 'matériel', pos: 'noun', pron: 'muh-teer-ee-EL', definition: 'Military equipment and supplies, as opposed to personnel.', example: 'Moving the matériel took longer than moving the troops.' },
+  { category: 'military', word: 'garrison', pos: 'noun', pron: 'GAIR-ih-sun', definition: 'A group of troops stationed in a place to defend it; also the place itself.', example: 'A small garrison held the pass through the winter.' }
 ];

@@ -27,7 +27,8 @@ function buildSnapshot(feature, item, rng = Math.random) {
   const d = item.data;
   const snap = {
     feature, key: item.key, category: item.category, difficulty: d.difficulty || 'medium', question: d.question,
-    explanation: d.explanation || '', context: d.context || '', points: pointsFor(d.difficulty || 'medium')
+    explanation: d.explanation || '', context: d.context || '', points: pointsFor(d.difficulty || 'medium'),
+    status: d.status || '', as_of: d.as_of || '', source: d.source || ''
   };
   if (d.choices && d.choices.length) {
     const order = shuffle(d.choices.map((text, i) => ({ text, correct: i === 0 })), rng);

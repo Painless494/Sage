@@ -161,6 +161,11 @@ async function tickGuild(guild, { now = Date.now(), rng = Math.random } = {}) {
 
   state.cleanup(now);
 
+  // Once a day, re-check anything drawn from a knowledge-base document: if the passage it was based on
+  // changed or went away, the item is switched off until an admin re-checks it (never shown as current by mistake).
+  const today = state.periodKeys(now).day;
+  if (state.getState('audit:day') !== today) { state.setState('audit:day', today); store.auditSources({ disable: true }); }
+
   // Solutions are revealed on time even if automated posting is paused or switched off.
   const quiet = settings.get('engage_quiet_enabled') && tz.isQuiet(new Date(now), zone(), settings.raw('engage_quiet_start'), settings.raw('engage_quiet_end'));
   for (const ev of state.dueReveals(now)) {

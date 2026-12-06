@@ -18,6 +18,7 @@ const scheduler = require('../engagement/scheduler');
 const forms = require('../engagement/contentForms');
 const tzlib = require('../engagement/tz');
 const render = require('../engagement/render');
+const extractor = require('../engagement/extractor');
 
 const category = 'Engagement & Fun';
 const EPHEMERAL = MessageFlags.Ephemeral;
@@ -61,6 +62,10 @@ const data = new SlashCommandBuilder()
       .addStringOption(o => o.setName('key').setDescription('Item key, e.g. c:12 or b:joke:j001').setRequired(true))
       .addBooleanOption(o => o.setName('enabled').setDescription('On or off').setRequired(true)))
     .addSubcommand(sc => sc.setName('remove').setDescription('Delete one of your custom items').addIntegerOption(o => o.setName('id').setDescription('Custom item id (from list)').setRequired(true).setMinValue(1)))
+    .addSubcommand(sc => sc.setName('draft').setDescription('Build facts and trivia from a knowledge-base document (you review every one)')
+      .addStringOption(o => o.setName('document').setDescription('Start typing a document title (current text or an older version)').setRequired(true).setAutocomplete(true))
+      .addBooleanOption(o => o.setName('include_restricted').setDescription('Allow documents that not every member can read (what you add will be public!)').setRequired(false)))
+    .addSubcommand(sc => sc.setName('audit').setDescription('Re-check content drawn from documents; switch off anything whose source changed'))
     .addSubcommand(sc => sc.setName('export').setDescription('Download all your custom items as a JSON file'))
     .addSubcommand(sc => sc.setName('import').setDescription('Add many items at once from a JSON file')
       .addAttachmentOption(o => o.setName('file').setDescription('JSON file in the export format').setRequired(true))))
@@ -78,9 +83,23 @@ const unix = ms => Math.floor(ms / 1000);
 const shorten = (t, n) => { const f = String(t).replace(/\s+/g, ' ').trim(); return f.length > n ? f.slice(0, n - 1) + '…' : f; };
 
 async function autocomplete(interaction) {
-  const q = String(interaction.options.getFocused() || '').toLowerCase().replace(/^engage_/, '');
-  const hits = Object.entries(settings.SCHEMA).filter(([k, s]) => k.includes(q) || s.help.toLowerCase().includes(q)).slice(0, 25)
-    .map(([k, s]) => ({ name: `${k.replace(/^engage_/, '')} — ${s.help}`.slice(0, 100), value: k }));
+  const focused = interaction.options.getFocused(true);
+  const name = typeof focused === 'object' ? focused.name : 'setting';
+  const value = String(typeof focused === 'object' ? focused.value : focused || '');
+
+  if (name === 'document') {
+    const out = [];
+    for (const d of extractor.listDocuments({ includeRestricted: true, search: value }).slice(0, 12)) {
+      const lock = d.memberVisible ? '' : ' 🔒';
+      out.push({ name: `${d.title} — current v${d.version}${d.status === 'archived' ? ' (archived)' : ''}${lock}`.slice(0, 100), value: String(d.id) });
+      for (const v of extractor.sourcesFor(d.id).sources.filter(x => x.scope === 'version').slice(0, 3)) out.push({ name: `${d.title} — older v${v.version} (superseded)${lock}`.slice(0, 100), value: `${d.id}:${v.version}` });
+    }
+    return interaction.respond(out.slice(0, 25)).catch(() => {});
+  }
+
+  const q = value.toLowerCase().replace(/^engage_/, '');
+  const hits = Object.entries(settings.SCHEMA).filter(([k, sp]) => k.includes(q) || sp.help.toLowerCase().includes(q)).slice(0, 25)
+    .map(([k, sp]) => ({ name: `${k.replace(/^engage_/, '')} — ${sp.help}`.slice(0, 100), value: k }));
   await interaction.respond(hits).catch(() => {});
 }
 
@@ -101,11 +120,13 @@ async function statusReport(interaction) {
     const err = state.getState(`error:${f}`);
     const channel = settings.raw(`engage_${f}_channel_id`) || settings.raw('engage_channel_id');
     lines.push(
-      `${on(`engage_${f}_enabled`)} **${settings.FEATURE_LABELS[f]}** — ${c.active} item${c.active === 1 ? '' : 's'} active (${c.builtin} built-in, ${c.custom} yours)` +
+      `${on(`engage_${f}_enabled`)} **${settings.FEATURE_LABELS[f]}** — ${c.active} item${c.active === 1 ? '' : 's'} active: **${c.activeOwn} yours** + ${c.activeGeneral} general${settings.get(`engage_${f}_general_enabled`) ? '' : ' (general OFF)'} · yours ${settings.get(`engage_${f}_own_percent`)}% of posts` +
       (settings.get(`engage_${f}_enabled`) ? `${channel ? ` · <#${channel}>` : ' · *no channel*'}${next ? ` · next <t:${unix(next)}:R>` : ''}${open ? ' · question open' : ''}` : '') +
       (err ? `\n   ⚠️ ${err.split('|').slice(1).join('|')}` : '') + (c.active === 0 ? '\n   ℹ️ Nothing to post yet: add items with `/engage content add`.' : '')
     );
   }
+  const stale = store.staleItems();
+  if (stale.length) lines.push('', `⚠️ **${stale.length} item${stale.length === 1 ? '' : 's'} switched off** because the source document changed. Run \`/engage content audit\`, re-check them, then switch them back on.`);
   const e = new EmbedBuilder().setColor(0x6c5ce7).setTitle('Engagement status').setDescription([...head, '', ...lines].join('\n').slice(0, 4000))
     .setFooter({ text: 'No AI is used by any of these features.' });
   return interaction.reply({ embeds: [e], flags: EPHEMERAL, allowedMentions: NO_PING });
@@ -142,7 +163,7 @@ async function confirm(interaction, content, label, action) {
 function itemSummary(it) {
   const d = it.data;
   const body = d.text || d.question || d.word || '';
-  return `${it.enabled === false ? '⛔ ' : ''}\`${it.key}\` [${it.category}] ${shorten(body, 70)}`;
+  return `${it.enabled === false ? (d.stale ? '🔄 ' : '⛔ ') : ''}\`${it.key}\` [${it.category}${d.status ? ` · ${d.status}` : ''}] ${shorten(body, 70)}`;
 }
 
 async function contentAdd(interaction) {
@@ -204,6 +225,77 @@ async function contentImport(interaction) {
   return interaction.editReply({ content: `Imported **${result.added}** item${result.added === 1 ? '' : 's'}.${skipped}`.slice(0, 1990) });
 }
 
+// ---------- building content from documents ----------
+const BTN = { next: 'unai_dr_next', prev: 'unai_dr_prev', fact: 'unai_dr_fact', trivia: 'unai_dr_trivia', done: 'unai_dr_done' };
+
+async function contentDraft(interaction) {
+  const raw = String(interaction.options.getString('document') || '');
+  const includeRestricted = !!interaction.options.getBoolean('include_restricted');
+  const [idText, ...rest] = raw.split(':');
+  const { doc, sources } = extractor.sourcesFor(Number(idText));
+  if (!doc) return reply(interaction, 'I could not find that document. Pick one from the list that appears as you type.');
+  if (!doc.memberVisible && !includeRestricted) {
+    return reply(interaction, `🔒 **${doc.title}** is not visible to every member (visibility: ${doc.visibility}). Anything you add from it would be posted publicly. If that is intended, run this again with \`include_restricted:true\`.`);
+  }
+  const wantVersion = rest.join(':');
+  const source = wantVersion ? sources.find(x => x.scope === 'version' && String(x.version) === wantVersion) : sources[0];
+  if (!source) return reply(interaction, 'I could not find that version of the document.');
+  const list = extractor.candidates(source.content);
+  if (!list.length) return reply(interaction, 'I could not find any fact-like sentences in that text (dates, responsibilities, requirements…). You can still add items by hand with `/engage content add`.');
+
+  let idx = 0, added = 0, notice = '';
+  const view = () => {
+    const c = list[idx];
+    const head = `📄 **${doc.title}** — ${source.label} · visibility: \`${doc.visibility}\`${doc.memberVisible ? '' : ' ⚠️ **not visible to all members; what you add becomes public**'}\nSuggested status: **${source.suggestedStatus}** (you confirm it in the form)\n`;
+    const body = `Candidate **${idx + 1} of ${list.length}**${c.heading ? ` · ${c.heading}` : ''}\n> ${c.text}\n${c.before ? `*Before:* ${shorten(c.before, 160)}\n` : ''}${c.after ? `*After:* ${shorten(c.after, 160)}\n` : ''}${notice ? `\n${notice}` : ''}`;
+    const row = new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId(BTN.fact).setLabel('➕ Add as fact').setStyle(ButtonStyle.Success),
+      new ButtonBuilder().setCustomId(BTN.trivia).setLabel('❓ Add as trivia').setStyle(ButtonStyle.Primary),
+      new ButtonBuilder().setCustomId(BTN.prev).setLabel('⏮').setStyle(ButtonStyle.Secondary).setDisabled(idx === 0),
+      new ButtonBuilder().setCustomId(BTN.next).setLabel('Skip ⏭').setStyle(ButtonStyle.Secondary).setDisabled(idx === list.length - 1),
+      new ButtonBuilder().setCustomId(BTN.done).setLabel('⏹ Done').setStyle(ButtonStyle.Danger));
+    return { content: `${head}\n${body}`.slice(0, 1990), components: [row], allowedMentions: NO_PING };
+  };
+
+  const msg = await interaction.reply({ ...view(), flags: EPHEMERAL, fetchReply: true });
+  const collector = db.bindEmitter(msg.createMessageComponentCollector({ componentType: ComponentType.Button, time: 20 * 60 * 1000 }));
+  const finish = () => interaction.editReply({ content: `Finished. Added ${added} item${added === 1 ? '' : 's'} from **${doc.title}**. Review them with \`/engage content list\`.`, components: [] }).catch(() => {});
+  collector.on('collect', async i => {
+    if (i.user.id !== interaction.user.id) return i.reply({ content: 'This session belongs to someone else.', flags: EPHEMERAL });
+    if (i.customId === BTN.done) { await i.deferUpdate(); collector.stop('done'); return finish(); }
+    if (i.customId === BTN.next || i.customId === BTN.prev) {
+      await i.deferUpdate(); notice = '';
+      idx = Math.max(0, Math.min(list.length - 1, idx + (i.customId === BTN.next ? 1 : -1)));
+      return interaction.editReply(view());
+    }
+    const feature = i.customId === BTN.fact ? 'fact' : 'trivia';
+    const cand = list[idx];
+    const prov = extractor.provenanceFor(doc, source, cand);
+    const prefill = { category: 'tun', data: { status: source.suggestedStatus, as_of: `v${source.version}`, source: prov.source, ...(feature === 'fact' ? { text: cand.text } : { explanation: cand.text, difficulty: 'medium' }) } };
+    const modalId = `unai_dr_modal_${interaction.id}_${idx}_${Date.now()}`;
+    await i.showModal(forms.buildForm(feature, modalId, null, prefill));
+    let sub;
+    try { sub = await i.awaitModalSubmit({ time: 10 * 60 * 1000, filter: m => m.customId === modalId && m.user.id === interaction.user.id }); } catch { return; }
+    const input = { ...forms.readForm(feature, sub.fields), ...prov, source: forms.readForm(feature, sub.fields).source || prov.source };
+    const res = store.addCustom(feature, input, interaction.user.id);
+    await sub.deferUpdate();
+    if (res.ok) { added++; notice = `✅ Added \`${res.key}\` as ${feature}.`; idx = Math.min(list.length - 1, idx + 1); }
+    else notice = `⚠️ Not added: ${res.error}`;
+    return interaction.editReply(view());
+  });
+  collector.on('end', (_c, why) => { if (why !== 'done') finish(); });
+}
+
+async function contentAudit(interaction) {
+  const r = store.auditSources({ disable: true });
+  const pending = store.staleItems();
+  const lines = [`Checked **${r.checked}** item${r.checked === 1 ? '' : 's'} drawn from documents.`];
+  if (r.stale.length) lines.push(`\n⚠️ **Switched off now (${r.stale.length}):**`, ...r.stale.slice(0, 10).map(x => `• \`${x.key}\` — ${x.reason}\n   ${x.preview}`));
+  else lines.push('Nothing newly out of date.');
+  if (pending.length > r.stale.length) lines.push(`\n${pending.length} item${pending.length === 1 ? ' is' : 's are'} still waiting for your re-check. Compare each with the document, edit if needed, then \`/engage content switch key:<key> enabled:on\`.`);
+  return reply(interaction, lines.join('\n').slice(0, 1990));
+}
+
 // ---------- main ----------
 async function execute(interaction) {
   if (!permissionEngine.requireAdmin(interaction)) return;
@@ -217,6 +309,8 @@ async function execute(interaction) {
     if (sub === 'list') return contentList(interaction);
     if (sub === 'view') return contentView(interaction);
     if (sub === 'import') return contentImport(interaction);
+    if (sub === 'draft') return contentDraft(interaction);
+    if (sub === 'audit') return contentAudit(interaction);
     if (sub === 'export') {
       const json = JSON.stringify(store.exportCustom(), null, 2);
       return interaction.reply({ content: 'Here are your custom items.', files: [new AttachmentBuilder(Buffer.from(json, 'utf8'), { name: 'unai-engagement-content.json' })], flags: EPHEMERAL });

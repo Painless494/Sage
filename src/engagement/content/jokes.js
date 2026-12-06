@@ -90,5 +90,23 @@ module.exports = [
   ['general', 'Multitasking is the ability to mess up several things at once.'],
   ['general', 'Coffee: because adulting without it is just a rumour.'],
   ['general', 'The problem with common sense is that it is not as common as the name suggests.'],
-  ['general', 'A good argument is one where, afterwards, both sides believe they won.']
+  ['general', 'A good argument is one where, afterwards, both sides believe they won.'],
+
+  // --- politics_war (game humour; no claims about game rules) ---
+  ['politics_war', 'My city build is a masterpiece of planning, right up until the next update.'],
+  ['politics_war', 'My warchest is healthy and my war plans are theoretical.'],
+  ['politics_war', 'A well-timed raid is ten percent courage and ninety percent checking who the target\'s friends are.'],
+  ['politics_war', 'There are two kinds of nations: those who have read the war rules and those who are about to.'],
+  ['politics_war', 'Nothing humbles a grand strategy like a nation that was supposed to be inactive.'],
+  ['politics_war', 'Every economist in the game agrees on one thing: it should have been someone else\'s turn to pay.'],
+
+  // --- tun (affectionate, generic alliance-institution humour; makes no claim about how TUN actually works) ---
+  ['tun', 'The constitution is the one document everyone cites and few have memorised, which is exactly what makes it so useful in an argument.'],
+  ['tun', 'A quorum is simply the number of members who read the notice in time.'],
+  ['tun', 'An amendment is a constitution\'s way of saying "we meant well the first time."'],
+  ['tun', '"Quick question" are the two most dangerous words in any Secretary-General\'s inbox.'],
+  ['tun', 'Every council has two speeds: "let us study this" and "why was nothing done?"'],
+  ['tun', 'Treaties are signed in minutes and interpreted for years.'],
+  ['tun', 'Alliance bureaucracy is only slow until the day it saves you from a mistake.'],
+  ['tun', 'Somewhere in the archives there is a policy that already solved the problem we are about to rediscover.']
 ];
