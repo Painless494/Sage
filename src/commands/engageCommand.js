@@ -1,7 +1,7 @@
 // ============================================================
 // /engage — admin control panel for the Engagement module
 //   status | setup | toggle | pause | resume | channel | set | settings | post | reveal
-//   content add|list|view|edit|switch|remove|export|import
+//   content add|list|view|edit|switch|remove|draft|audit|export|import|upload
 //   scores adjust|reset
 // Every feature is independently switchable; nothing is on until an admin turns it on.
 // ============================================================
@@ -19,6 +19,7 @@ const forms = require('../engagement/contentForms');
 const tzlib = require('../engagement/tz');
 const render = require('../engagement/render');
 const extractor = require('../engagement/extractor');
+const jsUpload = require('../engagement/jsUpload');
 
 const category = 'Engagement & Fun';
 const EPHEMERAL = MessageFlags.Ephemeral;
@@ -68,7 +69,11 @@ const data = new SlashCommandBuilder()
     .addSubcommand(sc => sc.setName('audit').setDescription('Re-check content drawn from documents; switch off anything whose source changed'))
     .addSubcommand(sc => sc.setName('export').setDescription('Download all your custom items as a JSON file'))
     .addSubcommand(sc => sc.setName('import').setDescription('Add many items at once from a JSON file')
-      .addAttachmentOption(o => o.setName('file').setDescription('JSON file in the export format').setRequired(true))))
+      .addAttachmentOption(o => o.setName('file').setDescription('JSON file in the export format').setRequired(true)))
+    .addSubcommand(sc => sc.setName('upload').setDescription('Add many items of one kind from a raw .js file (same layout as the built-in files)')
+      .addStringOption(o => o.setName('feature').setDescription('Which kind of content is in the file').setRequired(true).addChoices(...featureChoices()))
+      .addAttachmentOption(o => o.setName('file').setDescription('The .js file (a list of entries)').setRequired(true))
+      .addBooleanOption(o => o.setName('dry_run').setDescription('Only check the file and report; save nothing').setRequired(false))))
   .addSubcommandGroup(g => g.setName('scores').setDescription('Manage points')
     .addSubcommand(sc => sc.setName('adjust').setDescription('Add or remove points for a member (e.g. to fix a mistake)')
       .addUserOption(o => o.setName('member').setDescription('Member').setRequired(true))
@@ -225,6 +230,37 @@ async function contentImport(interaction) {
   return interaction.editReply({ content: `Imported **${result.added}** item${result.added === 1 ? '' : 's'}.${skipped}`.slice(0, 1990) });
 }
 
+async function contentUpload(interaction) {
+  const feature = interaction.options.getString('feature');
+  const file = interaction.options.getAttachment('file');
+  const dryRun = !!interaction.options.getBoolean('dry_run');
+  if (!/\.(js|cjs|mjs|txt)$/i.test(file.name || '')) return reply(interaction, 'Please upload a `.js` file (a plain `.txt` file works too).');
+  if (file.size > jsUpload.MAX_BYTES) return reply(interaction, 'That file is too large (limit 500 KB). Split it into several files.');
+  await interaction.deferReply({ flags: EPHEMERAL });
+  let text;
+  try {
+    const res = await fetch(file.url, { signal: AbortSignal.timeout(15000) });
+    if (!res.ok) throw new Error(`download failed (${res.status})`);
+    text = await res.text();
+  } catch (err) {
+    return interaction.editReply({ content: `I couldn't download that file: ${err.message}` });
+  }
+  const r = jsUpload.importJs(feature, text, interaction.user.id, { dryRun });
+  if (!r.ok) return interaction.editReply({ content: `⚠️ ${r.error}\nNothing was saved.`.slice(0, 1990) });
+
+  const lines = [
+    dryRun ? '🔍 **Check only: nothing was saved.**' : '',
+    `**${settings.FEATURE_LABELS[feature]}** · file read: ${r.total} ${r.total === 1 ? 'entry' : 'entries'}`,
+    `${dryRun ? '✅ Would add' : '✅ Added'} **${r.added}**${r.added && !dryRun ? ' (they join the rotation straight away)' : ''}`
+  ];
+  if (r.duplicates) lines.push(`♻️ Skipped ${r.duplicates} already in your content`);
+  if (r.examples) lines.push(`📝 Skipped ${r.examples} template example${r.examples === 1 ? '' : 's'} (flagged _example)`);
+  if (r.rejected.length) lines.push(`⚠️ **Rejected ${r.rejected.length}:**`, ...r.rejected.slice(0, 8), ...(r.rejected.length > 8 ? [`…and ${r.rejected.length - 8} more`] : []));
+  if (r.sample.length) lines.push('', '*First entries read:*', ...r.sample.map(t => `> ${shorten(t, 90)}`));
+  if (dryRun && r.added) lines.push('', 'Happy with this? Run the same command again without `dry_run`.');
+  return interaction.editReply({ content: lines.filter(l => l !== '').join('\n').slice(0, 1990), allowedMentions: NO_PING });
+}
+
 // ---------- building content from documents ----------
 const BTN = { next: 'unai_dr_next', prev: 'unai_dr_prev', fact: 'unai_dr_fact', trivia: 'unai_dr_trivia', done: 'unai_dr_done' };
 
@@ -309,6 +345,7 @@ async function execute(interaction) {
     if (sub === 'list') return contentList(interaction);
     if (sub === 'view') return contentView(interaction);
     if (sub === 'import') return contentImport(interaction);
+    if (sub === 'upload') return contentUpload(interaction);
     if (sub === 'draft') return contentDraft(interaction);
     if (sub === 'audit') return contentAudit(interaction);
     if (sub === 'export') {
