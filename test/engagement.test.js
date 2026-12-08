@@ -16,6 +16,8 @@ const settings = require(path + 'engagement/settings');
 const tz = require(path + 'engagement/tz');
 const answers = require(path + 'engagement/answers');
 const store = require(path + 'engagement/contentStore');
+const jsUpload = require(path + 'engagement/jsUpload');
+const literal = require(path + 'engagement/literalParser');
 const state = require(path + 'engagement/state');
 const play = require(path + 'engagement/play');
 const scheduler = require(path + 'engagement/scheduler');
@@ -181,6 +183,96 @@ await t('export/import round-trips; example and invalid entries are skipped and 
   resetGuild(); const r = store.importItems({ items: [...ex.items, { _example: true, feature: 'joke', text: 'EXAMPLE joke text here' }, { feature: 'fact', text: 'short' }, null, { feature: 'trivia', question: 'Imported question text?', answers: ['yes'], category: 'tun', difficulty: 'hard', context: 'Historical: founding era', source: 'Doc A', status: 'historical', enabled: false }] }, 'a');
   assert.strictEqual(r.added, 2); assert.strictEqual(r.skipped.length, 3); assert.strictEqual(store.pool('trivia').length, 0, 'imported as switched off'); assert.strictEqual(store.counts('trivia').custom, 1);
   assert.ok(!store.importItems({ items: new Array(501).fill({}) }, 'a').ok); assert.ok(!store.importItems({ nope: 1 }, 'a').ok);
+});
+
+console.log('Upload of raw .js content files');
+const fsx = require('fs'), pathx = require('path');
+const up = (feature, text, opts) => jsUpload.importJs(feature, text, 'admin1', opts);
+await t('UPLOAD: the reader gets the same data as running the built-in files, but never executes anything', () => {
+  for (const f of ['jokes', 'challenges', 'facts', 'words']) { const file = pathx.join(__dirname, '..', 'src', 'engagement', 'content', `${f}.js`); assert.deepStrictEqual(literal.parse(fsx.readFileSync(file, 'utf8')), require(file), f); }
+  delete globalThis.__PWNED;
+  for (const evil of ['globalThis.__PWNED = 1; module.exports = [];', 'module.exports = (function () { globalThis.__PWNED = 1; return []; })();', "module.exports = [require('fs').readFileSync('/etc/passwd', 'utf8')];",
+    'module.exports = [process.env.DISCORD_TOKEN];', "module.exports = [`${process.exit(1)}`];", "module.exports = [{ __proto__: { polluted: true } }];", "module.exports = ['a']; process.exit(1);"]) {
+    resetGuild(); const r = up('joke', evil); assert.strictEqual(r.ok, false, evil); assert.strictEqual(store.counts('joke').custom, 0);
+  }
+  assert.strictEqual(globalThis.__PWNED, undefined, 'uploaded code must never run'); assert.strictEqual({}.polluted, undefined);
+  assert.ok(/Line 3/.test(up('joke', "module.exports = [\n  'a joke that is long enough',\n  oops\n];").error), 'errors name the line');
+});
+await t('UPLOAD jokes: three entry shapes; duplicates, too-short and wrong-shape entries are reported; nothing is lost on a bad entry', () => {
+  resetGuild();
+  const r = up('joke', `module.exports = [
+    // plain text, [category, text] and { object } forms
+    'A plain text joke that is long enough.',
+    ['tech', 'A categorised joke about servers and spreadsheets.'],
+    { category: 'alliance', text: 'An object joke about alliance meetings.' },
+    ['tech', 'a categorised JOKE about servers  and spreadsheets.'],
+    'tiny', 42,
+    { category: 'general', text: 'A switched-off joke for later use.', enabled: false }
+  ];`);
+  assert.strictEqual(r.ok, true); assert.strictEqual(r.total, 7); assert.strictEqual(r.added, 4); assert.strictEqual(r.duplicates, 1); assert.strictEqual(r.rejected.length, 2);
+  assert.ok(/^#5: /.test(r.rejected[0]) && /^#6: wrong shape/.test(r.rejected[1]), r.rejected.join('|'));
+  assert.strictEqual(store.counts('joke').custom, 4); assert.strictEqual(store.counts('joke').activeOwn, 3, 'the enabled:false entry is saved switched off');
+  assert.strictEqual(up('joke', "module.exports = ['A plain text joke that is long enough.'];").duplicates, 1, 're-uploading adds nothing');
+  assert.strictEqual(store.counts('joke').custom, 4);
+});
+await t('UPLOAD every kind: facts (list form), words, challenges (answers and choices), trivia; the same source/status rules apply as for /engage content add', () => {
+  resetGuild();
+  const f = up('fact', `const facts = [
+    ['constitution', 'The council is elected for a fixed term.', 'Constitution, Art. 2, v3', 'current', 'v3'],
+    ['history', 'A proposal to merge two bodies was put forward but never adopted.', 'Archive note 12', 'proposed'],
+    ['tun', 'A fact with no status given at all.', 'Somewhere']
+  ];
+  module.exports = facts;`);
+  assert.strictEqual(f.added, 2); assert.ok(/^#3: State whether this is/.test(f.rejected[0]), f.rejected.join('|'));
+  assert.strictEqual(store.pool('fact').filter(i => i.source === 'custom').length, 2);
+  const w = up('word', "module.exports = [{ category: 'political', word: 'quorum', pos: 'noun', pron: 'KWOR-um', definition: 'The minimum number present.', example: 'The vote lacked a quorum.' }, { word: 'x' }];");
+  assert.strictEqual(w.added, 1); assert.strictEqual(w.rejected.length, 1);
+  const c = up('challenge', `module.exports = [
+    { category: 'riddle', difficulty: 'easy', question: 'What has hands but cannot clap?', answers: ['clock', 'a clock'], explanation: 'A clock.' },
+    { category: 'logic', difficulty: 'medium', question: 'Pick the right answer, please?', choices: ['Right', 'Wrong A', 'Wrong B'], explanation: 'Because.' },
+    { question: 'Neither answers nor choices here?', difficulty: 'easy' }
+  ];`);
+  assert.strictEqual(c.added, 2); assert.strictEqual(c.rejected.length, 1);
+  const q = up('trivia', "module.exports = { items: [{ category: 'constitution', difficulty: 'medium', question: 'Which body does the constitution name?', choices: ['The Council', 'The Senate'], source: 'Constitution, Art. 2', status: 'current' }, { question: 'No source or status given here?', answers: ['x'] }] };");
+  assert.strictEqual(q.added, 1); assert.strictEqual(q.rejected.length, 1);
+  assert.strictEqual(store.counts('trivia').custom, 1);
+  const item = store.pool('trivia').find(i => i.source === 'custom'); assert.deepStrictEqual(item.data.choices, ['The Council', 'The Senate']); assert.strictEqual(item.data.status, 'current');
+});
+await t('UPLOAD dry_run checks and reports but saves nothing; example-flagged entries are skipped; size and count limits hold', () => {
+  resetGuild();
+  const text = "module.exports = [ { _example: true, text: 'An example joke that is skipped.' }, 'A real joke that would be added.' ];";
+  const d = up('joke', text, { dryRun: true }); assert.strictEqual(d.added, 1); assert.strictEqual(d.examples, 1); assert.strictEqual(store.counts('joke').custom, 0); assert.ok(d.sample[0].startsWith('A real joke'));
+  assert.strictEqual(up('joke', text).added, 1); assert.strictEqual(store.counts('joke').custom, 1);
+  assert.ok(!up('joke', `module.exports = [${new Array(501).fill("'A joke that is long enough.'").join(',')}];`).ok);
+  assert.ok(!up('joke', `module.exports = ['${'x'.repeat(jsUpload.MAX_BYTES)}'];`).ok);
+  assert.ok(!up('joke', 'module.exports = [];').ok); assert.ok(!up('joke', "module.exports = { jokes: 'x' };").ok); assert.ok(!up('nope', 'module.exports = [];').ok);
+});
+await t('UPLOAD templates in docs/upload-templates parse, are all example-flagged (so uploading them as shipped adds nothing) and become valid once the flag is removed', () => {
+  for (const [file, feature] of [['jokes', 'joke'], ['facts', 'fact'], ['words', 'word'], ['challenges', 'challenge'], ['trivia', 'trivia']]) {
+    const text = fsx.readFileSync(pathx.join(__dirname, '..', 'docs', 'upload-templates', `${file}.js`), 'utf8');
+    resetGuild(); const shipped = up(feature, text); assert.strictEqual(shipped.ok, true, file); assert.strictEqual(shipped.added, 0, file); assert.ok(shipped.examples > 0, file);
+    const items = literal.parse(text); assert.ok(items.every(i => i._example), file);
+    for (const it of items) { const copy = { ...it }; delete copy._example; const v = store.validate(feature, copy); assert.ok(v.ok, `${file}: ${v.error}`); }
+    const unflagged = text.replace(/_example: true,\s*/g, ''); resetGuild(); assert.strictEqual(up(feature, unflagged).added, items.length, file);
+  }
+});
+await t('UPLOAD command: /engage content upload downloads the file, reports what happened, supports dry_run, and refuses wrong file types, unreadable files and non-admins', async () => {
+  resetGuild(); const realFetch = global.fetch; const files = { 'https://cdn.example/jokes.js': "module.exports = [['tech', 'A joke delivered through the command.'], 'short'];", 'https://cdn.example/bad.js': "module.exports = [process.exit(1)];" };
+  global.fetch = async url => files[url] === undefined ? { ok: false, status: 404, text: async () => '' } : { ok: true, status: 200, text: async () => files[url] };
+  try {
+    const run = async (file, extra = {}, admin = true) => { const i = mkInteraction({ admin, group: 'content', sub: 'upload', opts: { feature: 'joke', file, ...extra } }); await cmds.engage.execute(i); return i; };
+    let i = await run({ name: 'jokes.js', size: 100, url: 'https://cdn.example/jokes.js' }, { dry_run: true });
+    assert.ok(i.deferred && /nothing was saved/i.test(i.edits[0].content) && /Would add \*\*1\*\*/.test(i.edits[0].content), i.edits[0].content); assert.strictEqual(store.counts('joke').custom, 0);
+    i = await run({ name: 'jokes.js', size: 100, url: 'https://cdn.example/jokes.js' });
+    assert.ok(/Added \*\*1\*\*/.test(i.edits[0].content) && /Rejected 1/.test(i.edits[0].content), i.edits[0].content); assert.strictEqual(store.counts('joke').custom, 1);
+    i = await run({ name: 'jokes.js', size: 100, url: 'https://cdn.example/jokes.js' }); assert.ok(/Skipped 1 already/.test(i.edits[0].content), i.edits[0].content);
+    i = await run({ name: 'picture.png', size: 100, url: 'https://cdn.example/jokes.js' }); assert.ok(/\.js/.test(i.replies[0].content)); assert.ok(!i.deferred);
+    i = await run({ name: 'big.js', size: 900000, url: 'https://cdn.example/jokes.js' }); assert.ok(/too large/.test(i.replies[0].content));
+    i = await run({ name: 'bad.js', size: 100, url: 'https://cdn.example/bad.js' }); assert.ok(/Nothing was saved/.test(i.edits[0].content), i.edits[0].content);
+    i = await run({ name: 'gone.js', size: 100, url: 'https://cdn.example/gone.js' }); assert.ok(/couldn't download/.test(i.edits[0].content));
+    const before = store.counts('joke').custom; files['https://cdn.example/more.js'] = "module.exports = ['Another joke that someone else uploaded.'];";
+    i = await run({ name: 'more.js', size: 100, url: 'https://cdn.example/more.js' }, {}, false); assert.strictEqual(store.counts('joke').custom, before, 'non-admins cannot upload');
+  } finally { global.fetch = realFetch; }
 });
 
 console.log('Playing: answers, attempts, points, anti-abuse');
